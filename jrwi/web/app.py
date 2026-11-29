@@ -1115,12 +1115,15 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
     def admin(request: Request):
         runs = db.q("SELECT * FROM runs ORDER BY id DESC LIMIT 15")
         events = db.q("SELECT * FROM events ORDER BY id DESC LIMIT 20")
-        rows = db.q("SELECT id, title, handover FROM posts WHERE handover IS NOT NULL ORDER BY published DESC, id DESC")
+        rows = [r for r in db.q("SELECT id, title, handover FROM posts WHERE handover IS NOT NULL "
+                                "ORDER BY published DESC, id DESC") if r["handover"].get("status")]
         counts: dict = {}
         for r in rows:
             counts[r["handover"].get("status")] = counts.get(r["handover"].get("status"), 0) + 1
         handovers = {"rows": rows, "counts": counts,
-                     "freed": sum((r["handover"].get("freed") or 0) for r in rows if r["handover"].get("status") == "done")}
+                     "freed": sum((r["handover"].get("freed") or 0) for r in rows if r["handover"].get("status") == "done"),
+                     "found": sum(1 for r in rows if r["handover"].get("found_in") == "tubearchivist"),
+                     "find": db.setting("ta_find")}
         ta_set = TubeArchivist.from_settings(db.settings()).configured
         settings = db.settings()
         return render(request, "admin.html", st=status_obj(), runs=runs, events=events, handovers=handovers, ta_set=ta_set,
@@ -1428,7 +1431,7 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
         """The hand-over to TubeArchivist of the episode this post is in: which post has (or had) the archived video,
         and where it stands."""
         primary = ser.primary_of(p["id"]) or p
-        holder = next((m for m in ser.members(primary) if m.get("handover")), None)
+        holder = next((m for m in ser.members(primary) if (m.get("handover") or {}).get("youtube_id")), None)
         if not holder:
             return None
         h = holder["handover"]
@@ -1439,7 +1442,7 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
     def admin_item_handover(post_id: int, choice: str = Form(...)):
         """keep: keep the archived video; allow: let it be handed over again; force: delete it at the next check even
         though the lengths differ; redownload: download the members-only video again (while the site still has it)
-        and keep it."""
+        and keep it; reject: a YouTube version found in TubeArchivist isn't this episode's (0.14.14)."""
         p = db.post(post_id)
         if not p:
             raise HTTPException(404, "No such post")

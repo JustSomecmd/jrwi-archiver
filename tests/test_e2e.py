@@ -900,7 +900,7 @@ def test_api_for_the_apps(app, client):
     """Contract v0.17: tags, the feed, Continue watching, Stop, the archive's stats, and the ping saying it has them."""
     from jrwi import CONTRACT, FEATURES
     ping = TestClient(app).get("/api/ping").json()   # needs no token
-    assert ping["contract"] == CONTRACT == "0.30" and set(ping["features"]) == set(FEATURES)
+    assert ping["contract"] == CONTRACT == "0.31" and set(ping["features"]) == set(FEATURES)
     assert {"post_progress", "tags", "continue", "stop", "feed", "stats"} <= set(ping["features"])
 
     # Tags: listed with counts, picked by name whatever the capitals, and found by q
@@ -1167,6 +1167,56 @@ def test_feed_is_read_back_far_enough():
     assert feed_read_far_enough(STOP_AFTER_KNOWN, "2026-09-20", "2026-09-22")
     assert feed_read_far_enough(STOP_AFTER_KNOWN, "2026-10-01", None)                # window turned off
     assert feed_read_far_enough(STOP_AFTER_KNOWN, None, "2026-09-22")                # cards without dates
+
+
+def test_youtube_version_found_in_tubearchivist(app, client, monkeypatch):
+    """An archived video whose YouTube version the site hasn't posted is matched to TubeArchivist's copy by its title
+    (0.14.14), kept through a re-read, shown on the admin page, and can be turned down. Leaves the archive as it was."""
+    from jrwi import handover
+    from jrwi.tubearchivist import TubeArchivist
+    db, archiver = app.state.db, app.state.archiver
+    before = db.post(297)
+    assert before["media"]["video"] and not handover.youtube_version(handover.members_of(db, before))
+    title = before["title"]
+    for yid in ("KNOWN1ytAA", "KNOWN2ytBB"):   # two of the site's YouTube posts came from this channel
+        db.x("INSERT INTO youtube_videos (youtube_id, duration, channel_id) VALUES (?, 60, 'UCjrwi')", (yid,))
+    listing = [{"youtube_id": "FOUNDytCC", "title": title, "player": {"duration": 21.0}, "media_size": 1234},
+               {"youtube_id": "OTHERytDD", "title": "Something else entirely", "player": {"duration": 21.0}}]
+    monkeypatch.setattr(TubeArchivist, "channel_videos", lambda self, ch, page=1: (listing, False))
+    settings = {**db.settings(), "ta_url": "http://ta.invalid", "ta_token": "t"}
+    try:
+        assert handover.find_in_ta(db, archiver.paths, settings) == {"found": 1, "listed": 2}
+        post = db.post(297)
+        found = [e for e in post["embeds"] if e.get("found_in") == "tubearchivist"]
+        assert [e["youtube_id"] for e in found] == ["FOUNDytCC"]
+        h = post["handover"]
+        assert h["status"] == "waiting" and h["youtube_id"] == "FOUNDytCC" and h["found_by"] == "the same title and length"
+        # The archived video plays until it's handed over; the item can be found by the YouTube video's ID
+        item = client.get("/api/items/297").json()
+        assert item["video"].get("jellyfin_path") and client.get("/api/items?youtube_id=FOUNDytCC").json()["total"] == 1
+        assert handover.find_in_ta(db, archiver.paths, settings)["found"] == 0   # found once
+        # The hand-over takes it up as it does a version the site posts (with deleting off, nothing goes)
+        monkeypatch.setattr(TubeArchivist, "video", lambda self, yid: {"youtube_id": yid, "player": {"duration": 21.0}}
+                            if yid == "FOUNDytCC" else None)
+        handover.run(db, archiver.paths, {**settings, "handover": False})
+        assert db.post(297)["handover"]["status"] == "ready" and db.post(297)["media"]["video"]
+        web = TestClient(app)
+        web.post("/login", data={"password": "test-password"})
+        page = web.get("/admin/items/297").text
+        assert "found in TubeArchivist by the same title and length" in page and "not this episode" in page
+        assert "found in TubeArchivist" in web.get("/admin").text
+        # Turned down: taken off, and not found again
+        web.post("/admin/items/297/handover", data={"choice": "reject"})
+        post = db.post(297)
+        assert not [e for e in post["embeds"] if e.get("found_in")] and post["handover"] == {"rejected": ["FOUNDytCC"]}
+        assert handover.find_in_ta(db, archiver.paths, settings)["found"] == 0
+        assert "YouTube and TubeArchivist" not in web.get("/admin/items/297").text
+    finally:
+        db.update("posts", "id", 297, {"embeds": before["embeds"], "handover": before["handover"]})
+        db.x("DELETE FROM youtube_videos WHERE youtube_id IN ('KNOWN1ytAA', 'KNOWN2ytBB', 'FOUNDytCC')")
+        db.x("DELETE FROM ta_videos")
+        db.set_setting("ta_listing", {})
+        db.set_setting("ta_find", None)
 
 
 def test_video_handed_over_to_tubearchivist(app, client):

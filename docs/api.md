@@ -1,4 +1,4 @@
-# JRWI archiver API (contract v0.30)
+# JRWI archiver API (contract v0.31)
 
 This is the same text as the contract part of the integration docs in the user's "Multimedia Server" project, `claude/jrwi-archiver-integration-contract.md`; the index, `claude/jrwi-archiver-integration.md`, lists the other parts. Everything in it is in the service since 0.12.0.
 
@@ -31,6 +31,7 @@ This is the same text as the contract part of the integration docs in the user's
 - **v0.28:** for computers hearing episodes (the Winchivist chat's asks, 2026-11-24). A job can be claimed before it's heard (`POST /api/transcripts/jobs/{postId}/claim`, for 30 minutes unless renewed), so the server's own timing and other computers leave it alone; jobs gain `claimed`, who is hearing them and until when, the server's own hearing included. `GET /api/transcripts/program` gives the PC program with the API token, and the ping gives its version (`pc_program`), as does each job (`program`). A job's `archiver` is the archiver's version again (from 0.14.5 to 0.14.9 it was `2`, the version of how transcripts are read). Feature names `transcript_claims` and `transcript_program`. The PC program (1.4) claims each episode it hears, prints its progress as JSON lines with `--json`, and replaces itself with the archiver's copy with `update`. In the service since 0.14.10.
 - **v0.29:** the transcript's answer gains `shift`: how many seconds later the episode's lines are shown, set by hand on its admin page for an episode whose lines run a little early or late (0 when not set); the lines come already moved. Also since 0.14.11, a line that begins after a pause starts where its first word likely begins, as the speech model often starts such a word early (it's moved half a second at most), and words not heard at the start of a line count at the episode's own pace of speech; every transcript is matched again by itself to its words already heard. In the service since 0.14.11.
 - **v0.30:** the status gains `update`: whether a newer version of the archiver has been published, which the archiver asks GitHub's container registry once a day, with what changed (see Status). `null` when that's switched off in the archiver's Settings. In the service since 0.14.12.
+- **v0.31:** an episode's YouTube version can be one the archiver found in TubeArchivist, for an episode the site hasn't posted on YouTube (asked for by the user on 2026-11-29): the members-only post itself then carries the YouTube embed (in `embeds`, and `?youtube_id=` finds it), so after the hand-over the item's `video.post_id` and the post's `handed_over.post_id` are that post (see Item). Nothing else changes shape. In the service since 0.14.14.
 - **Compatibility:** apps treat a missing `sync` as an offset of 0, and a missing part `duration` as unknown. A v0.1 server still works, with positions shared at the same timestamp. A missing `season` means season 1. A missing `tabs` means just `tab`; a missing `image` means `banner`, then `poster`. A missing `seasons` means one season; a missing `places` means only `show` with `tabs`. A missing `handed_over` or `removed_from_site` means no. Before 0.9.0 the files endpoints answer `404`; apps then use the item's `images`, `attachments` and `documents`. A missing `step` or `progress.unit` means apps show `phase` and `done` of `total`, as before. A ping without `features` (before 0.9.7) means none of v0.17's endpoints are there, and `tag` would be ignored. A missing `author.id` means it isn't known. A missing `published_at` or `folder` means `null`. A ping without `reparse` or `podcast` (before 0.10.1) means those endpoints aren't there. A ping without `watched` (before 0.11.0) means a save without `finished` counts as `finished: false`, so apps keep their own rule there. A missing `transcript` means no transcript; a missing `background` means nothing runs in the background. A ping without `transcript_claims` (before 0.14.10) means jobs can't be claimed and have no `claimed`; without `transcript_program`, the PC program is only on Admin > Transcripts, behind the web app's password. A missing `shift` means 0. A missing `update` means it isn't known whether a newer version is out.
 
 **General rules**
@@ -45,7 +46,7 @@ This is the same text as the contract part of the integration docs in the user's
 
 | Method and path | What it does |
 |---|---|
-| `GET /api/ping` | `{"name": "jrwi-archiver", "version": "0.14.13", "contract": "0.30", "features": [...]}` (Ping, below). Needs no token. |
+| `GET /api/ping` | `{"name": "jrwi-archiver", "version": "0.14.14", "contract": "0.31", "features": [...]}` (Ping, below). Needs no token. |
 | `GET /api/status` | Archiver state (below) |
 | `POST /api/check` | Starts a check. `?full=true` reads the whole feed. `202` when started, `409` if one is running. |
 | `POST /api/reparse` | (v0.20) Re-reads the saved pages with the current parsers, as the admin page's Re-read saved pages does: `202` with `{"started": true}`, or `409` when a check or a re-read is running. It runs as its own job, with `step` `reparse` in the status, and `POST /api/stop` stops it. |
@@ -91,7 +92,7 @@ Item lists leave out posts above the user's tier. Add `include_locked=true` to i
 **Ping (v0.17):** what the archiver has, so apps can ask for only that, once per session:
 
 ```json
-{"name": "jrwi-archiver", "version": "0.14.13", "contract": "0.30",
+{"name": "jrwi-archiver", "version": "0.14.14", "contract": "0.31",
  "features": ["post_progress", "tags", "continue", "stop", "feed", "stats", "reparse", "podcast", "watched",
               "transcript", "transcript_jobs", "transcript_claims", "transcript_program"],
  "watched_left": 120.0, "pc_program": "1.4"}
@@ -189,7 +190,7 @@ Locked posts are left out unless `include_locked=true`. A page holds up to 50 po
  "timed_with": "small.en", "found": 0.794, "source": "server", "heard_with": ["small.en"],
  "sound": {"post_id": 298, "timeline": "audio", "size": 187654321, "duration": 11695.0, "url": "/api/audio/298",
            "name": "Through the Fire.m4a", "source": "archive"},
- "hotwords": null, "archiver": "0.14.13", "program": "1.4", "claimed": null,
+ "hotwords": null, "archiver": "0.14.14", "program": "1.4", "claimed": null,
  "hearing": {"chunk": 600.0, "overlap": 10.0, "language": "en", "beam_size": 1, "word_timestamps": true,
              "vad_filter": true, "condition_on_previous_text": false}}
 ```
@@ -306,7 +307,7 @@ Locked posts are left out unless `include_locked=true`. A page holds up to 50 po
 **`video` takes one of two shapes, or is `null`:**
 - **Archived file:** `{post_id, jellyfin_path, url, height, size, duration}`. `jellyfin_path` is the path as the archiver sees it. Match Jellyfin items on the `[jrwi-<post id>]` tag in the file name, not on the full path.
 - **YouTube only:** `{post_id, youtube_id, youtube_url, duration, size}`. `duration` is the length the site shows, or else (since 0.14.9) TubeArchivist's; `size` (v0.27, since 0.14.9) is the size of TubeArchivist's copy, or missing when TubeArchivist isn't connected or doesn't have it. The video exists only as a YouTube embed. If TubeArchivist has that video ID, play it from there.
-- **Handed over (v0.15):** the YouTube shape plus `"handed_over": {"at": "2026-11-28T10:02:11+00:00", "post_id": 286486}`, when the item had an archived video that was deleted because TubeArchivist has the same video (decision 15). `post_id` there is the members-only post the file belonged to. The Jellyfin episode is gone, so play it through TubeArchivist; a copy downloaded to the device through Jellyfin stays there until it's removed.
+- **Handed over (v0.15):** the YouTube shape plus `"handed_over": {"at": "2026-11-28T10:02:11+00:00", "post_id": 286486}`, when the item had an archived video that was deleted because TubeArchivist has the same video (decision 15). `post_id` there is the members-only post the file belonged to. The Jellyfin episode is gone, so play it through TubeArchivist; a copy downloaded to the device through Jellyfin stays there until it's removed. Since v0.31 the YouTube version can be one the archiver found in TubeArchivist rather than a post on the site; the members-only post then carries it, so `video.post_id` is that post too, and positions sent there are in the YouTube video's timeline after the hand-over.
 
 **`audio`** is `null` when there's no archived audio version.
 

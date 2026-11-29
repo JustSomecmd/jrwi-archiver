@@ -64,6 +64,8 @@ The members site doesn't show how long a YouTube video is, so with TubeArchivist
 
 **Episodes that go up on YouTube later.** Riptide, and other shows at times, post an episode as a members-only video first and on YouTube some weeks later. The site then adds a post with the YouTube video and takes the members-only post down. Enter TubeArchivist's address (such as `http://tubearchivist:8000`) and its API token under **Settings > TubeArchivist**, and the archiver asks TubeArchivist about each such episode at every check. Once TubeArchivist has downloaded the YouTube version, and it's the same length within 10 seconds, the archiver deletes its own copy and the episode plays from TubeArchivist. Saved positions move with any difference in where the two start. Episodes whose lengths differ are kept and listed on the Admin page, where you can delete them anyway or keep them. The archiver only reads from TubeArchivist.
 
+Since 0.14.14 the archiver also looks in TubeArchivist itself, for an episode on YouTube that the site hasn't posted: among TubeArchivist's videos from the channels the site's YouTube posts come from, one with the same title, or with the same show, number and episode name and the same length, is taken as the episode's YouTube version and handed over the same way. The episode's admin page says when it was found that way, with **That's not this episode** for a wrong match.
+
 ### Files
 
 Every post has a **Files** button that opens its files in place: PDFs page by page, spreadsheets as tables, Word and PowerPoint files as text, plain text and subtitles, the contents of zip files, pictures, audio and video. **Admin > Files** counts the archive's files by type.

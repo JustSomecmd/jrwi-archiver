@@ -177,8 +177,9 @@ class Archiver:
             archived = self.archive_posts()
             if s["comments"]:
                 self.refresh_comments()
-            handover.run(self.db, self.paths, self.s, self.status, self.stop_event)
             self.youtube_lengths()
+            handover.find_in_ta(self.db, self.paths, self.s, self.status, self.stop_event)
+            handover.run(self.db, self.paths, self.s, self.status, self.stop_event)
             self.line_up()
             self.status.begin("finishing")
             organize.classify_all(self.db)
@@ -492,7 +493,9 @@ class Archiver:
         ta = TubeArchivist.from_settings(self.s)
         if not ta.configured:
             return 0
-        known = {r["youtube_id"] for r in self.db.q("SELECT youtube_id FROM youtube_videos WHERE duration IS NOT NULL")}
+        # Since 0.14.14 also its channel, so the archiver knows which channels in TubeArchivist are the shows'
+        known = {r["youtube_id"] for r in self.db.q("SELECT youtube_id FROM youtube_videos "
+                                                    "WHERE duration IS NOT NULL AND channel_id IS NOT NULL")}
         wanted: dict[str, str] = {}
         for p in self.db.q("SELECT id, title, embeds FROM posts WHERE embeds LIKE '%youtube%' "
                            "ORDER BY published DESC, id DESC"):
@@ -516,9 +519,11 @@ class Archiver:
                 break
             duration = TubeArchivist.duration(video) if video else None
             size = video.get("media_size") if video else None
-            self.db.x("INSERT INTO youtube_videos (youtube_id, duration, size, checked_at) VALUES (?, ?, ?, ?) "
-                      "ON CONFLICT(youtube_id) DO UPDATE SET duration=excluded.duration, size=excluded.size, "
-                      "checked_at=excluded.checked_at", (yid, duration, size if isinstance(size, int) else None, now()))
+            self.db.x("INSERT INTO youtube_videos (youtube_id, duration, size, checked_at, channel_id) "
+                      "VALUES (?, ?, ?, ?, ?) ON CONFLICT(youtube_id) DO UPDATE SET duration=excluded.duration, "
+                      "size=excluded.size, checked_at=excluded.checked_at, channel_id=excluded.channel_id",
+                      (yid, duration, size if isinstance(size, int) else None, now(),
+                       TubeArchivist.channel_of(video) if video else None))
             found += duration is not None
         if found:
             log.info("TubeArchivist gave the length of %d YouTube videos", found)
@@ -624,6 +629,9 @@ class Archiver:
         documents = list(post["documents"] or [])
         embeds = [{"kind": i["kind"], "url": i["url"], "youtube_id": i.get("video_id")}
                   for i in items if i["kind"] in ("youtube", "embed")]
+        # A YouTube version found in TubeArchivist (0.14.14) isn't on the site's page, so it's kept as it is
+        embeds += [e for e in post["embeds"] or [] if e.get("found_in") == "tubearchivist"
+                   and e.get("youtube_id") not in {x["youtube_id"] for x in embeds}]
         failures, notes, skipped = [], [], set()
         downloader = Downloader(self.client, int(self.s["max_height"] or 0),
                                 progress=lambda m, f=None: self.status.set(detail=f"{post['title']} · {m}", current=f))

@@ -97,7 +97,13 @@ CREATE TABLE IF NOT EXISTS transcript_claims (
 
 -- What TubeArchivist says about the YouTube videos posts embed (0.14.9): the members site doesn't give their length
 CREATE TABLE IF NOT EXISTS youtube_videos (
-    youtube_id TEXT PRIMARY KEY, duration REAL, size INTEGER, checked_at TEXT
+    youtube_id TEXT PRIMARY KEY, duration REAL, size INTEGER, checked_at TEXT, channel_id TEXT
+);
+
+-- TubeArchivist's videos from the channels the site's YouTube posts come from (0.14.14), for finding an episode's
+-- YouTube version when the site doesn't post one
+CREATE TABLE IF NOT EXISTS ta_videos (
+    youtube_id TEXT PRIMARY KEY, channel_id TEXT, title TEXT, published TEXT, duration REAL, size INTEGER, seen_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS runs (
@@ -138,6 +144,7 @@ class Db:
                   "shows": {"source": "TEXT", "art": "TEXT", "art_source": "TEXT", "art_options": "TEXT DEFAULT '[]'",
                             "seasons": "TEXT DEFAULT '[]'"},
                   "progress": {"timeline": "TEXT"},
+                  "youtube_videos": {"channel_id": "TEXT"},
                   "comments": {"pinned": "INTEGER DEFAULT 0", "link": "TEXT", "author_badges": "TEXT DEFAULT '[]'", "author_color": "TEXT",
                                "author_id": "TEXT"}}
         for table, cols in wanted.items():

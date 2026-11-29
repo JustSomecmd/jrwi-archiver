@@ -44,7 +44,8 @@
   <p class="small">{{ ho.text }}</p>
   <table class="small">
     <tr><th>YouTube video</th><td><a href="{{ link(h.youtube_url) }}" target="_blank" rel="noopener">{{ h.youtube_id }}</a>
-      (<a href="/items/{{ h.youtube_post }}">its post</a>)</td></tr>
+      {% if h.found_in == 'tubearchivist' %}<span class="muted">(found in TubeArchivist by {{ h.found_by }}; the site hasn't posted it)</span>
+      {% else %}(<a href="/items/{{ h.youtube_post }}">its post</a>){% endif %}</td></tr>
     <tr><th>Archived video</th><td><a href="/items/{{ ho.post.id }}">{{ ho.post.title }}</a>{% if ho.gone %} <span class="muted">(no longer on the site)</span>{% endif %}</td></tr>
     {% if h.archived_duration %}<tr><th>Lengths</th><td>archived {{ human_duration(h.archived_duration) }}{% if h.ta_duration %},
       TubeArchivist {{ human_duration(h.ta_duration) }}{% endif %}</td></tr>{% endif %}
@@ -68,6 +69,12 @@
     {% if h.force %}<p class="small">It will be deleted at the next check, if TubeArchivist has the video then.</p>{% endif %}
     <form method="post" action="/admin/items/{{ ho.post.id }}/handover"><input type="hidden" name="choice" value="keep">
       <button class="ghost">Keep the archived video</button></form>
+    {% if h.found_in == 'tubearchivist' %}
+    <form method="post" action="/admin/items/{{ ho.post.id }}/handover" style="margin-top:.6rem"
+          data-confirm="Take this YouTube video off the episode? It won't be matched to it again.">
+      <input type="hidden" name="choice" value="reject"><button class="ghost">That's not this episode</button>
+      <div class="muted small">For a wrong match: the archiver forgets it, and looks for another.</div></form>
+    {% endif %}
     {% if h.status == 'differs' and not h.force %}
     <form method="post" action="/admin/items/{{ ho.post.id }}/handover" style="margin-top:.6rem"
           data-confirm="Delete the archived video at the next check, even though the lengths differ?">

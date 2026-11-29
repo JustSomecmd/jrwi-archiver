@@ -13,12 +13,20 @@ Before deleting, the two videos are lined up (as video and audio are) to find ho
 YouTube. Positions saved in the video's timeline and the audio's sync offset are moved by that much, so resuming
 still lands in the same place.
 
+Since 0.14.14 (asked for by the user on 2026-11-29) the archiver also looks in TubeArchivist itself, for an episode
+whose YouTube version the site hasn't posted: among TubeArchivist's videos from the channels the site's YouTube posts
+come from, one with the same title, or the same show, number and name and the same length. That video is added to the
+members-only post as a YouTube embed marked found_in "tubearchivist", which a re-read keeps, and is then handed over as
+above. The admin page can turn a wrong one down ("rejected"), and it isn't found again.
+
 What's recorded on the post with the archived video (posts.handover):
   status: "waiting" (TubeArchivist doesn't have it yet), "differs" (lengths don't match), "ready" (it could go,
           but deleting is turned off in Settings), "done" (deleted), or "keep" (the user keeps it)
   youtube_id, youtube_post, youtube_url, checked_at, archived_duration, ta_duration, and for "done": at, shift,
   shift_checked, freed (bytes)
   force: True when the user asked to delete it anyway
+  found_in, found_by, found_at (0.14.14): "tubearchivist", how it was matched and when, for a YouTube version found
+          in TubeArchivist rather than posted on the site; rejected: YouTube IDs the user turned down for this post
   yt_shift, yt_shift_checked, yt_shift_for, yt_shift_at (0.14.8): while the archived video is kept, how much later the
           same moment is in TubeArchivist's copy (youtube = archived + yt_shift), measured once per copy, so the
           YouTube post's transcript lines can be given in its own timeline. yt_shift is None when it couldn't be told.
@@ -29,6 +37,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
+from . import organize
 from .config import Paths
 from .db import Db, now
 from .site.download import glob_escape
@@ -75,6 +84,147 @@ def candidates(db: Db, paths: Paths) -> list[dict]:
             out.append({"post": post, "primary": primary, "members": members, "yt_post": found[0],
                         "youtube_id": found[1]["youtube_id"], "youtube_url": found[1]["url"]})
     return out
+
+
+LIST_PAGES_PER_CHECK = 40   # pages of a channel's videos read from TubeArchivist per check (25 videos a page)
+
+
+def show_channels(db: Db) -> list[str]:
+    """The YouTube channels the site's YouTube posts come from, as TubeArchivist says (two posts or more, so a
+    one-off embed of someone else's video doesn't count)."""
+    return [r["channel_id"] for r in db.q("SELECT channel_id, COUNT(*) AS n FROM youtube_videos WHERE channel_id IS "
+                                          "NOT NULL GROUP BY channel_id HAVING n >= 2 ORDER BY n DESC")]
+
+
+def list_channels(db: Db, ta: TubeArchivist, channels: list[str], stop_event=None) -> int:
+    """Bring the archiver's list of TubeArchivist's videos from these channels up to date, newest download first:
+    the whole list once, LIST_PAGES_PER_CHECK pages a check, then only until a page brings nothing new. Returns how
+    many videos were new."""
+    state = db.setting("ta_listing") or {}
+    pages = new = 0
+    for ch in channels:
+        st = dict(state.get(ch) or {"complete": False, "page": 1})
+        page = 1 if st.get("complete") else int(st.get("page") or 1)
+        while pages < LIST_PAGES_PER_CHECK and not (stop_event is not None and stop_event.is_set()):
+            videos, more = ta.channel_videos(ch, page)
+            pages += 1
+            fresh = 0
+            for v in videos:
+                existed = db.one("SELECT 1 AS x FROM ta_videos WHERE youtube_id=?", (v["youtube_id"],))
+                size = v.get("media_size")
+                db.x("INSERT INTO ta_videos (youtube_id, channel_id, title, published, duration, size, seen_at) "
+                     "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(youtube_id) DO UPDATE SET title=excluded.title, "
+                     "duration=excluded.duration, size=excluded.size, seen_at=excluded.seen_at",
+                     (v["youtube_id"], ch, v.get("title") or "", v.get("published"), TubeArchivist.duration(v),
+                      size if isinstance(size, int) else None, now()))
+                fresh += not existed
+            new += fresh
+            if not more:
+                st = {"complete": True, "page": 1}
+                break
+            if st.get("complete") and not fresh:
+                break   # caught up with what was listed before
+            page += 1
+            if not st.get("complete"):
+                st["page"] = page
+        state[ch] = st
+    db.set_setting("ta_listing", state)
+    return new
+
+
+def _match(post: dict, ours: float | None, videos: list[dict], names: list[str],
+           loose: bool = True) -> tuple[dict, str] | None:
+    """TubeArchivist's video that's this post's YouTube version, and how it was told: the same title, as the site's
+    own YouTube posts have (when the title numbers an episode, or the lengths agree too); or, with `loose`, the same
+    show, number and episode name with the same length, an aftershow only matching an aftershow."""
+    same_length = lambda v: ours is not None and v["duration"] is not None and abs(ours - v["duration"]) <= TOLERANCE
+    title = organize.base_title(post["title"])
+    numbered = organize.episode_number(post["title"] or "") is not None
+    exact = [v for v in videos if organize.base_title(v["title"]) == title and (numbered or same_length(v))]
+    if exact:
+        exact.sort(key=lambda v: abs((v["duration"] or 0) - (ours or 0)))
+        return exact[0], "the same title" + (" and length" if same_length(exact[0]) else "")
+    if not loose or post.get("episode") is None:
+        return None
+    key = organize.name_key(post["title"], names)
+    rolled = "just rolled with it" in organize.norm(post["title"])
+    for v in videos:
+        t = f" {organize.norm(v['title'])} "
+        theirs = organize.name_key(v["title"], names)
+        if (same_length(v) and organize.episode_number(v["title"] or "") == post["episode"] and key and theirs
+                and organize.names_match(key, theirs) and (" just rolled with it " in t) == rolled
+                and any(f" {n} " in t for n in names if n)):
+            return v, "the same show, number, name and length"
+    return None
+
+
+def find_in_ta(db: Db, paths: Paths, settings: dict, status=None, stop_event=None) -> dict:
+    """Find the YouTube version, in TubeArchivist, of archived videos the site hasn't posted one for (0.14.14)."""
+    ta = TubeArchivist.from_settings(settings)
+    if not ta.configured:
+        return {}
+    channels = show_channels(db)
+    if not channels:
+        db.set_setting("ta_find", {"at": now(), "found": 0,
+                                   "note": "No YouTube channel known yet: it's learned from the site's YouTube posts"})
+        return {}
+    if status:
+        status.begin("tubearchivist")
+        status.set(detail="looking in TubeArchivist for episodes the site hasn't posted on YouTube")
+    try:
+        listed = list_channels(db, ta, channels, stop_event)
+    except TaError as e:
+        log.warning("TubeArchivist: %s", e)
+        db.set_setting("ta_find", {"at": now(), "found": 0, "note": str(e)})
+        return {}
+    marks = ",".join("?" * len(channels))
+    taken = {e.get("youtube_id") for p in db.q("SELECT embeds FROM posts WHERE embeds LIKE '%youtube%'")
+             for e in p["embeds"] or []}
+    videos = [v for v in db.q(f"SELECT * FROM ta_videos WHERE channel_id IN ({marks})", channels)
+              if v["youtube_id"] not in taken]
+    names_by_show: dict[str, list[str]] = {}
+    for n, sid in organize.show_tag_names(db):
+        names_by_show.setdefault(sid, []).append(organize.norm(n))
+    candidates = []
+    for post in db.q("SELECT * FROM posts WHERE media LIKE '%\"video\"%' ORDER BY published DESC, id DESC"):
+        v = (post["media"] or {}).get("video") or {}
+        if not v.get("path") or not (paths.media / v["path"]).is_file():
+            continue
+        primary = (db.post(post["pair_id"]) if post["pair_id"] else None) or post
+        if not youtube_version(members_of(db, primary)):
+            candidates.append(post)
+    # The same titles first, for every episode, then the looser match for what's left
+    found = 0
+    for loose in (False, True):
+        for post in list(candidates):
+            if not videos or (stop_event is not None and stop_event.is_set()):
+                break
+            h = post.get("handover") or {}
+            rejected = set(h.get("rejected") or [])
+            hit = _match(post, ((post["media"] or {}).get("video") or {}).get("duration"),
+                         [x for x in videos if x["youtube_id"] not in rejected],
+                         names_by_show.get(post["show_id"] or "", []), loose)
+            if hit:
+                link_found(db, post, h, *hit)
+                candidates.remove(post)
+                videos = [x for x in videos if x["youtube_id"] != hit[0]["youtube_id"]]
+                found += 1
+    db.set_setting("ta_find", {"at": now(), "found": found, "listed": listed, "channels": len(channels), "note": None})
+    return {"found": found, "listed": listed}
+
+
+def link_found(db: Db, post: dict, h: dict, video: dict, how: str) -> None:
+    """Add TubeArchivist's video to the post as its YouTube version, for the hand-over to take up."""
+    url = f"https://www.youtube.com/watch?v={video['youtube_id']}"
+    embeds = list(post["embeds"] or []) + [{"kind": "youtube", "url": url, "youtube_id": video["youtube_id"],
+                                            "found_in": "tubearchivist"}]
+    db.update("posts", "id", post["id"], {"embeds": embeds})
+    remember(db, post["id"], h, status=h.get("status") or "waiting", youtube_id=video["youtube_id"],
+             youtube_post=post["id"], youtube_url=url, found_in="tubearchivist", found_by=how, found_at=now())
+    db.x("INSERT INTO youtube_videos (youtube_id, duration, size, checked_at, channel_id) VALUES (?, ?, ?, ?, ?) "
+         "ON CONFLICT(youtube_id) DO NOTHING",
+         (video["youtube_id"], video["duration"], video["size"], now(), video["channel_id"]))
+    log.info("found %s's YouTube version in TubeArchivist (%s), by %s", post["id"], video["youtube_id"], how)
 
 
 def remember(db: Db, post_id: int, old: dict | None, **fields) -> dict:
@@ -230,6 +380,16 @@ def set_choice(db: Db, post_id: int, choice: str) -> None:
         raise ValueError("this post has no YouTube version to hand over to")
     if h.get("status") == "done" and choice != "keep":
         raise ValueError("the archived video is already deleted")
+    if choice == "reject":
+        # A YouTube version found in TubeArchivist that isn't this episode's: taken off, and not found again
+        if h.get("found_in") != "tubearchivist":
+            raise ValueError("only a YouTube version found in TubeArchivist can be turned down here")
+        embeds = [e for e in post["embeds"] or [] if not (e.get("found_in") == "tubearchivist"
+                                                           and e.get("youtube_id") == h.get("youtube_id"))]
+        db.update("posts", "id", post_id, {"embeds": embeds})
+        rejected = sorted(set(h.get("rejected") or []) | {h.get("youtube_id")})
+        db.update("posts", "id", post_id, {"handover": {"rejected": rejected}})
+        return
     if choice == "keep":
         remember(db, post_id, h, status="keep", force=None)
     elif choice == "allow":

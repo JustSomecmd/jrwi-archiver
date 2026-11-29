@@ -146,16 +146,22 @@
   {% set c = handovers.counts %}
   {% if not handovers.rows %}
   <p class="muted small">No archived video has a YouTube version yet. When an episode goes up on YouTube and the site
-    adds its post, the archiver asks TubeArchivist for it{% if not ta_set %} (connect TubeArchivist in Settings){% endif %}.</p>
+    adds its post, the archiver asks TubeArchivist for it, and it looks among TubeArchivist's videos for episodes the
+    site hasn't posted{% if not ta_set %} (connect TubeArchivist in Settings){% endif %}.</p>
   {% else %}
   <p class="small">{{ c.done or 0 }} handed over to TubeArchivist{% if handovers.freed %} ({{ human_size(handovers.freed) }} freed){% endif %},
     {{ c.waiting or 0 }} waiting for TubeArchivist, {{ c.differs or 0 }} with a different length, {{ c.keep or 0 }} kept by you
     {%- if c.ready %}, {{ c.ready }} ready (deleting is off in Settings){% endif %}.
     {% if not ta_set %}<b>TubeArchivist isn't connected</b>, so nothing is handed over: <a href="/admin/settings">Settings</a>.{% endif %}</p>
+  {% set f = handovers.find %}
+  {% if ta_set and f %}<p class="small muted">Episodes the site hasn't posted on YouTube are looked for among TubeArchivist's
+    videos{% if f.channels %} from the {{ f.channels }} channel{{ 's' if f.channels != 1 }} the site's YouTube posts come from{% endif %}:
+    {{ handovers.found }} found so far.{% if f.note %} {{ f.note }}.{% endif %}</p>{% endif %}
   <table class="small">
     {% for r in handovers.rows if r.handover.status in ('differs', 'waiting', 'ready') %}
     <tr><td><a href="/admin/items/{{ r.id }}">{{ r.title }}</a></td>
-        <td class="muted">{{ {'differs': 'length differs', 'waiting': 'waiting', 'ready': 'ready'}[r.handover.status] }}</td></tr>
+        <td class="muted">{{ {'differs': 'length differs', 'waiting': 'waiting', 'ready': 'ready'}[r.handover.status] }}
+          {%- if r.handover.found_in == 'tubearchivist' %}, found in TubeArchivist{% endif %}</td></tr>
     {% endfor %}
   </table>
   {% endif %}
