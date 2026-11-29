@@ -153,6 +153,10 @@ def soup_of(text: str, turbo: bool = False) -> BeautifulSoup:
 
 
 SHORT_AGO_RE = re.compile(r"^\s*(\d+)\s*(s|m|min|h|d|w|mo|y)\s*$", re.I)
+# A time of day, as the site shows that day's posts ("4:00 AM"): with AM or PM anywhere in the date line, or 24-hour
+# as the whole of it (a length such as "2:15" sits elsewhere on the card)
+CLOCK_RE = re.compile(r"\b(\d{1,2}):(\d{2})\s*([AaPp])\.?\s*[Mm]\b\.?")
+CLOCK24_RE = re.compile(r"^\s*([01]?\d|2[0-3]):([0-5]\d)\s*$")
 
 
 def parse_date_text(txt: str, now: datetime | None = None) -> str | None:
@@ -183,6 +187,28 @@ def parse_date_text(txt: str, now: datetime | None = None) -> str | None:
     return None
 
 
+def day_of_clock(txt: str, now: datetime | None = None) -> str | None:
+    """The day of a post the site shows only by its time of day ("4:00 AM"), seen on 2026-11-29: the day of `now`, when
+    the page was downloaded, in the archiver's time zone (`TZ`), or the day before when that time of day is more than
+    an hour ahead of `now`, as a post can't come from later today."""
+    m = CLOCK_RE.search(txt or "")
+    if m:
+        hour, minute = int(m.group(1)), int(m.group(2))
+        if not 1 <= hour <= 12 or minute > 59:
+            return None
+        hour = hour % 12 + (12 if m.group(3).lower() == "p" else 0)
+    else:
+        m = CLOCK24_RE.match(txt or "")
+        if not m:
+            return None
+        hour, minute = int(m.group(1)), int(m.group(2))
+    local = (now or datetime.now(timezone.utc)).astimezone()
+    shown = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if shown - local > timedelta(hours=1):
+        shown -= timedelta(days=1)
+    return shown.date().isoformat()
+
+
 def date_precision(txt: str | None) -> int:
     """How exact a shown date is: 0 for hours or less, 1 for a day, 2 a week, 3 a month, 4 a year, 5 unknown.
     The site shows a comment's age more coarsely as it gets older ("11h", then "3d", "2w", "5mo")."""
@@ -205,25 +231,35 @@ def without_noise(el):
     return copy
 
 
-def parse_date(el) -> tuple[str | None, str]:
-    texts = []
+def parse_date(el, now: datetime | None = None) -> tuple[str | None, str, bool]:
+    """(date, what the site showed, guessed) for a post. A date is guessed when it's worked out rather than read: from
+    a time of day ("4:00 AM", that day's posts), a relative time ("5 hours ago"), or text outside the card's date
+    line. A guessed date gives way to the site's own once the site shows it. `now` is when the page was downloaded."""
     meta = el.select_one(".post__meta")
-    if meta:
-        texts.append(meta.get_text(" ", strip=True))
     clean = without_noise(el)
-    t = clean.find("time", attrs={"datetime": True})
-    if t and not texts:
-        try:
-            return datetime.fromisoformat(t["datetime"].replace("Z", "+00:00")).isoformat(), t.get_text(strip=True)
-        except ValueError:
-            pass
-    texts.append(clean.get_text(" ", strip=True)[:3000])
-    for txt in texts:
-        d = parse_date_text(txt)
+    if meta:
+        txt = meta.get_text(" ", strip=True)
+        m = DATE_RE.search(txt)
+        d = parse_date_text(txt, now)
         if d:
-            m = DATE_RE.search(txt) or RELATIVE_RE.search(txt)
-            return d, (m.group(0) if m else txt[:40])
-    return None, ""
+            m = m or RELATIVE_RE.search(txt)
+            return d, (m.group(0) if m else txt[:40]), not DATE_RE.search(txt)
+        d = day_of_clock(txt, now)
+        if d:
+            return d, txt[:40], True
+    else:
+        t = clean.find("time", attrs={"datetime": True})
+        if t:
+            try:
+                return datetime.fromisoformat(t["datetime"].replace("Z", "+00:00")).isoformat(), t.get_text(strip=True), False
+            except ValueError:
+                pass
+    txt = clean.get_text(" ", strip=True)[:3000]
+    d = parse_date_text(txt, now)
+    if d:
+        m = DATE_RE.search(txt) or RELATIVE_RE.search(txt)
+        return d, (m.group(0) if m else txt[:40]), True
+    return None, "", False
 
 
 def to_int(s: str | None) -> int | None:
@@ -298,7 +334,7 @@ def counts(frame) -> tuple[int | None, int | None]:
     return likes, comments
 
 
-def parse_card(frame, page_url: str) -> dict | None:
+def parse_card(frame, page_url: str, now: datetime | None = None) -> dict | None:
     m = POST_ID_RE.match(frame.get("id", ""))
     if not m:
         return None
@@ -317,7 +353,7 @@ def parse_card(frame, page_url: str) -> dict | None:
                 break
     title_href = (title_el.get("href") or "") if title_el is not None and title_el.name == "a" else ""
     locked = bool(frame.select_one('a[href*="/available_tiers"]')) or "/supporters/pricing" in title_href
-    published, shown = parse_date(frame)
+    published, shown, guessed = parse_date(frame, now)
     clean = without_noise(frame)
     duration = None
     for s in clean.find_all(string=True):
@@ -344,6 +380,7 @@ def parse_card(frame, page_url: str) -> dict | None:
         "locked": locked,
         "published": published,
         "date_text": shown,
+        "date_guessed": guessed,
         "pinned": any(s.strip() == "Pinned" for s in clean.find_all(string=True)),
         "duration": duration,
         "tag_ids": [c[4:] for c in (frame.get("class") or []) if c.startswith("tag_")],
@@ -924,7 +961,7 @@ def _parse_comment(el, page_url: str, fetched: datetime | None = None) -> dict:
     elif t is not None:
         shown, when = t.get_text(strip=True), t["datetime"]
     else:
-        when, shown = parse_date(own)
+        when, shown, _ = parse_date(own)
     like_el = own.select_one('turbo-frame[id$="_like"] [class*=number]') or own.select_one(
         '[class*=like] [class*=number], [data-testid*=Like] [class*=number]')
     pinned = any(norm_space(x.get_text(" ", strip=True)) == "Pinned" for x in own.select("[class*=badge]"))

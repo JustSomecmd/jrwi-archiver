@@ -321,8 +321,11 @@ class Archiver:
             row["status"] = "new"
         elif card["locked"] and old["status"] not in ("complete",):
             row["status"] = "locked"
-        for k in ("published",):
-            if old.get(k):
+        # A date once read stays, apart from one worked out ("4:00 AM", "5 hours ago"), which gives way to the
+        # site's own date once the site shows it
+        if old.get("published") and not (old.get("date_guessed") and card.get("published")
+                                         and not card.get("date_guessed")):
+            for k in ("published", "date_text", "date_guessed"):
                 row.pop(k, None)
         self.db.update("posts", "id", card["id"], {k: v for k, v in row.items() if k != "id"})
         return False
@@ -560,17 +563,22 @@ class Archiver:
         soup = P.soup_of(read_gz(f))
         return soup.find("turbo-frame") or soup
 
-    def read_post(self, post: dict, final: str, soup, frame) -> tuple[dict, list[dict], list[str]]:
-        """Post fields, downloadable items and unresolved attachment names, from the page and the feed's card."""
+    def read_post(self, post: dict, final: str, soup, frame,
+                  downloaded: datetime | None = None) -> tuple[dict, list[dict], list[str]]:
+        """Post fields, downloadable items and unresolved attachment names, from the page and the feed's card.
+        `downloaded` is when the page was downloaded, for dates such as "4:00 AM" on a page read again later."""
         cached = self.cached_card(post["id"])
         card_frame = frame if frame is not None else cached
+        if card_frame is not None and card_frame is cached:
+            f = self.paths.archive / "posts" / str(post["id"]) / "card.html.gz"
+            downloaded = datetime.fromtimestamp(f.stat().st_mtime, timezone.utc)
         page_main = P.watch_block(soup) or soup.find("main") or soup
         if card_frame is None and not page_main.find(["mux-player", "video", "audio", "iframe"]) \
                 and not page_main.select_one(".rich-text, .post__body"):
             raise SiteError("couldn't read the post's page; it's saved as page.html.gz for checking")
         fields: dict = {}
         if card_frame is not None and card_frame.name == "turbo-frame":
-            fresh = P.parse_card(card_frame, final)
+            fresh = P.parse_card(card_frame, final, downloaded)
             if fresh:
                 for k in ("duration", "like_count", "comment_count", "access"):
                     if fresh.get(k) not in (None, "", []):
@@ -579,8 +587,10 @@ class Archiver:
                     fields["tag_ids"] = [str(t["id"]) for t in fresh["tag_pills"]]
                 if fresh["title"] and not fresh["title"].startswith("Post "):
                     fields["title"] = fresh["title"]
-                if fresh.get("published") and not post.get("published"):
-                    fields["published"], fields["date_text"] = fresh["published"], fresh["date_text"]
+                if fresh.get("published") and (not post.get("published") or (
+                        post.get("date_guessed") and not fresh.get("date_guessed"))):
+                    fields.update(published=fresh["published"], date_text=fresh["date_text"],
+                                  date_guessed=fresh["date_guessed"])
         body_source = P.post_card(card_frame) if card_frame is not None else page_main
         body_html, body_text, links = P.extract_body(body_source)
         if not body_text and cached is not None and card_frame is not cached:
@@ -1086,7 +1096,8 @@ class Archiver:
                 soup = P.soup_of(read_gz(page_file))
                 frame = P.find_post_scope(soup, post["id"])
                 try:
-                    fields, items, _ = self.read_post(post, final, soup, frame)
+                    fields, items, _ = self.read_post(post, final, soup, frame,
+                                                      datetime.fromtimestamp(page_file.stat().st_mtime, timezone.utc))
                 except SiteError:
                     fields, items = {}, []
                 # A thumbnail that's now read differently (like an audio post's cover instead of the blurred strip

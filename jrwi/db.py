@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import json
 import sqlite3
 import threading
@@ -28,6 +29,7 @@ CREATE TABLE IF NOT EXISTS posts (
     show_id TEXT, tab TEXT, episode INTEGER, special INTEGER, pair_id INTEGER,
     show_override TEXT, tab_override TEXT, episode_override INTEGER, season INTEGER, season_override INTEGER,
     tabs TEXT DEFAULT '[]', places TEXT DEFAULT '[]', handover TEXT, site_gone TEXT, episode_sort REAL, published_at TEXT,
+    date_guessed INTEGER DEFAULT 0,
     status TEXT DEFAULT 'new', problems TEXT DEFAULT '[]', skipped TEXT DEFAULT '[]',
     first_seen TEXT, last_fetched TEXT, comments_fetched TEXT, refetch TEXT, sync TEXT
 );
@@ -132,7 +134,7 @@ class Db:
         wanted = {"posts": {"refetch": "TEXT", "sync": "TEXT", "season": "INTEGER", "season_override": "INTEGER",
                             "tabs": "TEXT DEFAULT '[]'", "places": "TEXT DEFAULT '[]'",
                             "handover": "TEXT", "site_gone": "TEXT",
-                            "episode_sort": "REAL", "published_at": "TEXT"},
+                            "episode_sort": "REAL", "published_at": "TEXT", "date_guessed": "INTEGER DEFAULT 0"},
                   "shows": {"source": "TEXT", "art": "TEXT", "art_source": "TEXT", "art_options": "TEXT DEFAULT '[]'",
                             "seasons": "TEXT DEFAULT '[]'"},
                   "progress": {"timeline": "TEXT"},
@@ -143,6 +145,14 @@ class Db:
             for col, decl in cols.items():
                 if col not in have:
                     self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+                    if (table, col) == ("posts", "date_guessed"):
+                        # 0.14.13: a date worked out from what the site showed ("5 hours ago", "Today") gives way to
+                        # the site's own date ("Nov 28, 2026") once a check reads it
+                        exact = re.compile(r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2},\s+\d{4}\b", re.I)
+                        guessed = [(r[0],) for r in self.conn.execute(
+                            "SELECT id, date_text FROM posts WHERE published IS NOT NULL").fetchall()
+                            if not exact.search(r[1] or "")]
+                        self.conn.executemany("UPDATE posts SET date_guessed = 1 WHERE id = ?", guessed)
                     if (table, col) == ("shows", "art"):
                         # 0.6.0: a show's picture is kept as it is until another explicit one turns up
                         self.conn.execute("UPDATE shows SET art = COALESCE(banner, poster), art_source = 'kept' "

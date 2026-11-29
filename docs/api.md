@@ -45,7 +45,7 @@ This is the same text as the contract part of the integration docs in the user's
 
 | Method and path | What it does |
 |---|---|
-| `GET /api/ping` | `{"name": "jrwi-archiver", "version": "0.14.12", "contract": "0.30", "features": [...]}` (Ping, below). Needs no token. |
+| `GET /api/ping` | `{"name": "jrwi-archiver", "version": "0.14.13", "contract": "0.30", "features": [...]}` (Ping, below). Needs no token. |
 | `GET /api/status` | Archiver state (below) |
 | `POST /api/check` | Starts a check. `?full=true` reads the whole feed. `202` when started, `409` if one is running. |
 | `POST /api/reparse` | (v0.20) Re-reads the saved pages with the current parsers, as the admin page's Re-read saved pages does: `202` with `{"started": true}`, or `409` when a check or a re-read is running. It runs as its own job, with `step` `reparse` in the status, and `POST /api/stop` stops it. |
@@ -91,7 +91,7 @@ Item lists leave out posts above the user's tier. Add `include_locked=true` to i
 **Ping (v0.17):** what the archiver has, so apps can ask for only that, once per session:
 
 ```json
-{"name": "jrwi-archiver", "version": "0.14.12", "contract": "0.30",
+{"name": "jrwi-archiver", "version": "0.14.13", "contract": "0.30",
  "features": ["post_progress", "tags", "continue", "stop", "feed", "stats", "reparse", "podcast", "watched",
               "transcript", "transcript_jobs", "transcript_claims", "transcript_program"],
  "watched_left": 120.0, "pc_program": "1.4"}
@@ -189,7 +189,7 @@ Locked posts are left out unless `include_locked=true`. A page holds up to 50 po
  "timed_with": "small.en", "found": 0.794, "source": "server", "heard_with": ["small.en"],
  "sound": {"post_id": 298, "timeline": "audio", "size": 187654321, "duration": 11695.0, "url": "/api/audio/298",
            "name": "Through the Fire.m4a", "source": "archive"},
- "hotwords": null, "archiver": "0.14.12", "program": "1.4", "claimed": null,
+ "hotwords": null, "archiver": "0.14.13", "program": "1.4", "claimed": null,
  "hearing": {"chunk": 600.0, "overlap": 10.0, "language": "en", "beam_size": 1, "word_timestamps": true,
              "vad_filter": true, "condition_on_previous_text": false}}
 ```
@@ -299,7 +299,7 @@ Locked posts are left out unless `include_locked=true`. A page holds up to 50 po
 - **`places` (v0.13):** every show and tab the item is in: its own show's `tabs` first, then other shows its tags name, such as `{"show": "prime-defenders", "tab": "extras"}` for UPP's first season.
 - **`kind`:** one of `episode`, `video`, `audio`, `youtube`, `art` or `post`. `episode` is a video or audio whose main tab is `episodes`.
 - **`season` (v0.11):** the season of an episode in its own show's `episodes` tab: named in the title or a tag, or since v0.13 worked out (see "Episode numbers and seasons"). Since v0.14 also the season of a post in its own show's `aftershow` tab. `null` for other posts, episodes without a number, and Just Rolled With It of a show without episodes. Seasons can each start again at episode 1, so apps show both, as the web app does with "S2 #1" for seasons after the first.
-- **`date`:** the site only shows a date, so the time is midnight UTC.
+- **`date`:** the site only shows a date, so the time is midnight UTC. A post the site shows only by its time of day ("4:00 AM", as it does for that day's posts) has the day the archiver downloaded it, until the site shows its date, which then takes its place (since 0.14.13; before, such a post had no date and sorted last).
 - **`published_at` (v0.19):** when it came out, to the second, from the site's private podcast feed once it's set up in the archiver's Settings, or `null`. The feed only lists audio posts, so an item has its audio version's time when its main post has none of its own. `date` stays the site's date, and lists stay in the site's order; apps can show the time of day next to the date.
 - **`transcript` (v0.23):** whether `GET /api/transcript/{id}` has lines for the item (see Transcripts).
 

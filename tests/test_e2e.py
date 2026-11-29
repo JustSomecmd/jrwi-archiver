@@ -1134,6 +1134,31 @@ def test_update_notice(app, client, monkeypatch):
     db.set_setting("update_state", {})
 
 
+def test_a_guessed_date_gives_way_to_the_sites_own(app):
+    """A card dated only "4:00 AM" gets the day it was read, and the site's own date once it shows one (0.14.13)."""
+    from datetime import datetime, timezone
+    from bs4 import BeautifulSoup
+    from jrwi.site import parse as P
+    archiver, db = app.state.archiver, app.state.db
+
+    def seen(date, when):
+        frame = BeautifulSoup(f'<turbo-frame id="post_777001"><a class="post__meta" href="/supporters/posts/x">{date}</a>'
+                              '<a class="post__title" href="/supporters/posts/x">A new post</a></turbo-frame>',
+                              "html.parser").find("turbo-frame")
+        card = P.parse_card(frame, "http://127.0.0.1/supporters", when)
+        card.pop("tag_pills", None)
+        archiver.merge_card(card)
+        row = db.post(777001)
+        return row["published"], row["date_text"], bool(row["date_guessed"])
+
+    sunday = datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
+    assert seen("4:00 AM", sunday) == ("2026-11-29", "4:00 AM", True)
+    assert seen("3 hours ago", sunday) == ("2026-11-29", "4:00 AM", True)    # one guess doesn't replace another
+    assert seen("Nov 28, 2026", sunday) == ("2026-11-28", "Nov 28, 2026", False)
+    assert seen("Yesterday", sunday) == ("2026-11-28", "Nov 28, 2026", False)  # the site's own date stays
+    assert archiver.paths and db.x("DELETE FROM posts WHERE id = 777001") is not None
+
+
 def test_feed_is_read_back_far_enough():
     """An incremental check reads on past its known posts until it's back past the days it always rereads."""
     from jrwi.crawler import STOP_AFTER_KNOWN, feed_read_far_enough
