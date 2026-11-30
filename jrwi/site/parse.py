@@ -7,6 +7,7 @@ with improved parsing later without downloading anything again.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import unicodedata
@@ -19,10 +20,11 @@ from bs4 import BeautifulSoup
 from ..config import YT_THUMBS
 
 SameSite = Callable[[str], bool]
+log = logging.getLogger(__name__)
 
 # Raise this whenever a change reads saved pages differently. On the next start, the service re-reads everything
 # it has saved, so fixes reach posts and comments that were archived before the update.
-PARSER_VERSION = 10
+PARSER_VERSION = 11   # 11 (0.14.16): post dates shown as an age ("22h ago")
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", ".bmp", ".svg", ".heic"}
 AUDIO_EXTS = {".m4a", ".mp3", ".wav", ".aac", ".ogg", ".flac", ".opus"}
@@ -41,7 +43,7 @@ MONTHS = {m: i for i, m in enumerate(
     ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
 DATE_RE = re.compile(
     r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2}),\s+(\d{4})\b", re.I)
-RELATIVE_RE = re.compile(r"\b(\d+)\s*(second|minute|hour|day|week|month|year)s?\s+ago\b", re.I)
+RELATIVE_RE = re.compile(r"\b(\d+|an?|one)\s*(second|minute|hour|day|week|month|year)s?\s+ago\b", re.I)
 YT_EMBED_RE = re.compile(r"(?:youtube(?:-nocookie)?\.com/(?:embed/|watch\?v=)|youtu\.be/)([\w-]{11})")
 GDOC_RE = re.compile(r"https?://docs\.google\.com/(document|spreadsheets|presentation)/d/([\w-]{20,})")
 # A file kept on Google Drive: /file/d/<id>/view, open?id=<id>, uc?id=<id>
@@ -152,7 +154,22 @@ def soup_of(text: str, turbo: bool = False) -> BeautifulSoup:
     return BeautifulSoup(text, "html.parser")
 
 
-SHORT_AGO_RE = re.compile(r"^\s*(\d+)\s*(s|m|min|h|d|w|mo|y)\s*$", re.I)
+# How long ago, shortly: "13d" on comments, and "22h ago" or "11m ago" on the cards and pages of the last day's posts
+# (seen on the user's server on 2026-11-30). "m" is minutes, "mo" months.
+SHORT_AGO_RE = re.compile(r"^\s*(\d+)\s*(secs?|s|mins?|m|hrs?|h|d|wks?|w|mos?|yrs?|y)\s*(?:ago)?\s*$", re.I)
+_SHORT_UNITS = {"s": "second", "sec": "second", "m": "minute", "min": "minute", "h": "hour", "hr": "hour",
+                "d": "day", "w": "week", "wk": "week", "mo": "month", "y": "year", "yr": "year"}
+_UNIT_DAYS = {"second": 0, "minute": 0, "hour": 1 / 24, "day": 1, "week": 7, "month": 30, "year": 365}
+_UNIT_PRECISION = {"second": 0, "minute": 0, "hour": 0, "day": 1, "week": 2, "month": 3, "year": 4}
+
+
+def _ago(m: re.Match, short: bool) -> tuple[int, str]:
+    """(how many, unit) from a SHORT_AGO_RE or RELATIVE_RE match."""
+    n = int(m.group(1)) if m.group(1).isdigit() else 1
+    unit = m.group(2).lower()
+    if short:
+        unit = _SHORT_UNITS[unit if len(unit) == 1 or unit == "mo" else unit.rstrip("s")]
+    return n, unit
 # A time of day, as the site shows that day's posts ("4:00 AM"): with AM or PM anywhere in the date line, or 24-hour
 # as the whole of it (a length such as "2:15" sits elsewhere on the card)
 CLOCK_RE = re.compile(r"\b(\d{1,2}):(\d{2})\s*([AaPp])\.?\s*[Mm]\b\.?")
@@ -165,9 +182,8 @@ def parse_date_text(txt: str, now: datetime | None = None) -> str | None:
     ref = now or datetime.now(timezone.utc)
     m = SHORT_AGO_RE.match(txt or "")
     if m:
-        n, unit = int(m.group(1)), m.group(2).lower()
-        days = {"s": 0, "m": 0, "min": 0, "h": n / 24, "d": n, "w": 7 * n, "mo": 30 * n, "y": 365 * n}[unit]
-        return (ref - timedelta(days=days)).date().isoformat()
+        n, unit = _ago(m, short=True)
+        return (ref - timedelta(days=n * _UNIT_DAYS[unit])).date().isoformat()
     m = DATE_RE.search(txt or "")
     if m:
         try:
@@ -176,9 +192,8 @@ def parse_date_text(txt: str, now: datetime | None = None) -> str | None:
             return None
     m = RELATIVE_RE.search(txt or "")
     if m:
-        n, unit = int(m.group(1)), m.group(2).lower()
-        days = {"second": 0, "minute": 0, "hour": n / 24, "day": n, "week": 7 * n, "month": 30 * n, "year": 365 * n}[unit]
-        return (ref - timedelta(days=days)).date().isoformat()
+        n, unit = _ago(m, short=False)
+        return (ref - timedelta(days=n * _UNIT_DAYS[unit])).date().isoformat()
     low = (txt or "").strip().lower()
     if low.startswith("today") or low.startswith("just now"):
         return ref.date().isoformat()
@@ -214,10 +229,10 @@ def date_precision(txt: str | None) -> int:
     The site shows a comment's age more coarsely as it gets older ("11h", then "3d", "2w", "5mo")."""
     m = SHORT_AGO_RE.match(txt or "")
     if m:
-        return {"s": 0, "m": 0, "min": 0, "h": 0, "d": 1, "w": 2, "mo": 3, "y": 4}[m.group(2).lower()]
+        return _UNIT_PRECISION[_ago(m, short=True)[1]]
     m = RELATIVE_RE.search(txt or "")
     if m:
-        return {"second": 0, "minute": 0, "hour": 0, "day": 1, "week": 2, "month": 3, "year": 4}[m.group(2).lower()]
+        return _UNIT_PRECISION[_ago(m, short=False)[1]]
     if DATE_RE.search(txt or "") or (txt or "").strip().lower().startswith(("today", "yesterday", "just now")):
         return 1
     return 5
@@ -233,8 +248,9 @@ def without_noise(el):
 
 def parse_date(el, now: datetime | None = None) -> tuple[str | None, str, bool]:
     """(date, what the site showed, guessed) for a post. A date is guessed when it's worked out rather than read: from
-    a time of day ("4:00 AM", that day's posts), a relative time ("5 hours ago"), or text outside the card's date
-    line. A guessed date gives way to the site's own once the site shows it. `now` is when the page was downloaded."""
+    an age ("22h ago", as the site shows the last day's posts), a time of day ("4:00 AM"), a date line it can't read
+    (the day it was downloaded), or text outside the card's date line when it has none. A guessed date gives way to
+    the site's own once the site shows it. `now` is when the page was downloaded."""
     meta = el.select_one(".post__meta")
     clean = without_noise(el)
     if meta:
@@ -247,6 +263,11 @@ def parse_date(el, now: datetime | None = None) -> tuple[str | None, str, bool]:
         d = day_of_clock(txt, now)
         if d:
             return d, txt[:40], True
+        # A date line it can't read: the day the card was downloaded, as a guess, so a new post isn't left without a
+        # date (asked for by the user on 2026-11-29); the site's own date takes its place once it shows one
+        pid = re.sub(r"\D", "", el.get("id") or "") if hasattr(el, "get") else ""
+        log.warning("couldn't read the date line %r of post %s; it gets the day it was downloaded", txt[:80], pid)
+        return (now or datetime.now(timezone.utc)).astimezone().date().isoformat(), txt[:40], True
     else:
         t = clean.find("time", attrs={"datetime": True})
         if t:

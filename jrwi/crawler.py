@@ -322,7 +322,7 @@ class Archiver:
             row["status"] = "new"
         elif card["locked"] and old["status"] not in ("complete",):
             row["status"] = "locked"
-        # A date once read stays, apart from one worked out ("4:00 AM", "5 hours ago"), which gives way to the
+        # A date once read stays, apart from one worked out ("22h ago", "4:00 AM"), which gives way to the
         # site's own date once the site shows it
         if old.get("published") and not (old.get("date_guessed") and card.get("published")
                                          and not card.get("date_guessed")):

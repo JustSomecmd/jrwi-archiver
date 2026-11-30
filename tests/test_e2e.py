@@ -1157,6 +1157,11 @@ def test_a_guessed_date_gives_way_to_the_sites_own(app):
     assert seen("Nov 28, 2026", sunday) == ("2026-11-28", "Nov 28, 2026", False)
     assert seen("Yesterday", sunday) == ("2026-11-28", "Nov 28, 2026", False)  # the site's own date stays
     assert archiver.paths and db.x("DELETE FROM posts WHERE id = 777001") is not None
+    # The site's own way for the last day's posts, seen on the user's server (0.14.16): their age
+    monday = datetime(2026, 11, 30, 1, 2, tzinfo=timezone.utc)
+    assert seen("22h ago", monday) == ("2026-11-29", "22h ago", True)
+    assert seen("Nov 29, 2026", monday) == ("2026-11-29", "Nov 29, 2026", False)
+    db.x("DELETE FROM posts WHERE id = 777001")
 
 
 def test_post_debug_data(app):
