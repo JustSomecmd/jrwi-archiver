@@ -148,6 +148,8 @@ When the saved copy itself is wrong or out of date, posts can be **downloaded ag
 - **One post:** open **Admin** at the bottom of the post's page. Choose between its page and comments only, or everything including its video, audio, images and attachments.
 - **Every post:** **Admin > Fetch all posts again** fetches every post's page and comments again. Downloaded files are kept.
 
+When a post reads wrong (no date, the wrong show, a missing file), **Debug data** under Details on its admin page downloads everything the archive holds about it as one zip, to send along with a report: the post as stored and its other versions, what this version reads from its saved feed card and page now (with when each was downloaded), the saved card, page and comment pages, its comments, its YouTube and TubeArchivist details, its files on disk with their sizes and times (listed, not included), and the log lines about it since the service last started. Settings, passwords, tokens, cookies and the podcast feed's address are left out, and taken out of the saved pages wherever they show up. The same panel shows the post's date, and for a post without one, what its saved card's date line says.
+
 ### Versions of an episode
 
 On the site, an episode's members-only video, its YouTube embed and its "(AUDIO ONLY)" post are separate posts, each with its own description, likes and comments. The archive keeps them separate: the web app shows each post on its own, labelled as the video, audio or YouTube version, with links to the others. The API groups them into one **item** for players such as Tubedroid, and also gives every **post** on its own (see [docs/api.md](docs/api.md)).

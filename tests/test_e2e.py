@@ -1159,6 +1159,67 @@ def test_a_guessed_date_gives_way_to_the_sites_own(app):
     assert archiver.paths and db.x("DELETE FROM posts WHERE id = 777001") is not None
 
 
+def test_post_debug_data(app):
+    """A post's admin page downloads everything about it as one zip (0.14.15): what's stored, what's read from its saved
+    card and page now, the saved pages, its comments and log lines, with no settings, passwords or tokens."""
+    import io
+    import logging
+    import zipfile
+    from jrwi.crawler import read_gz, write_gz
+    db = app.state.db
+    web = TestClient(app)
+    if not db.setting("web_password_hash"):
+        web.post("/setup", data={"password": "test-password", "password2": "test-password"})
+    web.post("/login", data={"password": "test-password"})
+    card_file = app.state.archiver.paths.archive / "posts" / "298" / "card.html.gz"
+    card = read_gz(card_file)
+    secrets = {"ta_token": "ta-secret-token-123", "notify_url": "https://ntfy.sh/jrwi-topic-secret",
+               "podcast_feed": "https://feeds.example.com/private/abcdef123456/feed.rss?key=feedkey9876"}
+    before = {k: db.setting(k) for k in secrets}
+    try:
+        for k, v in secrets.items():
+            db.set_setting(k, v)
+        # Things a page could carry that mustn't leave the server
+        write_gz(card_file, card + '<a href="https://feeds.example.com/private/abcdef123456/feed.rss?key=feedkey9876">feed</a>'
+                 '<mux-player playback-token="playtok55" src="https://stream.example.com/v.m3u8?token=eyJhbGciOiJIUzI1NiJ9.'
+                 'eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijk"></mux-player><input name="authenticity_token" value="formtok77">'
+                 '<p>ta-secret-token-123 hunter2 fan@example.com</p>')
+        logging.getLogger("jrwi.test").warning("post 298 failed: something to look into")
+        r = web.get("/admin/items/298/debug.zip")
+        assert r.status_code == 200 and r.headers["content-type"] == "application/zip"
+        z = zipfile.ZipFile(io.BytesIO(r.content))
+        names = set(z.namelist())
+        assert {"about.json", "post.json", "item.json", "read-now.json", "comments.json", "youtube.json", "api.json",
+                "files-on-disk.json", "log.txt", "saved/card.html", "saved/page.html"} <= names
+        assert any(n.startswith("saved/comments_") for n in names)
+        assert json.loads(z.read("post.json"))["id"] == 298 and json.loads(z.read("item.json"))["item_id"] == 300
+        now_read = json.loads(z.read("read-now.json"))
+        assert now_read["card"]["date_line"] and now_read["card"]["read"]["id"] == 298 and now_read["card"]["downloaded"]
+        assert json.loads(z.read("comments.json")) and json.loads(z.read("api.json"))["post"]["id"] == 298
+        assert any(f["path"].endswith("card.html.gz") for f in json.loads(z.read("files-on-disk.json"))["post_folder"])
+        assert "something to look into" in z.read("log.txt").decode()
+        blob = b"".join(z.read(n) for n in names)
+        for secret in ("hunter2", "fan@example.com", db.setting("api_token"), db.setting("session_secret"), "csrf-123",
+                       "formtok77", "playtok55", "eyJhbGci", "ta-secret-token-123", "jrwi-topic-secret", "abcdef123456",
+                       "feedkey9876"):
+            assert secret.encode() not in blob, secret
+        assert b"[removed]" in z.read("saved/card.html")
+        page = web.get("/admin/items/298").text
+        assert "/admin/items/298/debug.zip" in page and "Debug data" in page
+        # A post without a date says what its saved card's date line holds
+        published = db.post(298)["published"]
+        db.update("posts", "id", 298, {"published": None})
+        try:
+            assert "date line says" in web.get("/admin/items/298").text
+        finally:
+            db.update("posts", "id", 298, {"published": published})
+        assert web.get("/admin/items/999999/debug.zip").status_code == 404
+    finally:
+        write_gz(card_file, card)
+        for k, v in before.items():
+            db.set_setting(k, v)
+
+
 def test_feed_is_read_back_far_enough():
     """An incremental check reads on past its known posts until it's back past the days it always rereads."""
     from jrwi.crawler import STOP_AFTER_KNOWN, feed_read_far_enough

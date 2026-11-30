@@ -160,6 +160,10 @@
     <tr><th>Post ID</th><td>{{ p.id }}</td></tr>
     <tr><th>Status</th><td>{{ p.status }}</td></tr>
     <tr><th>Type</th><td>{{ p.path_kind }}</td></tr>
+    <tr><th>Date</th><td>{% if p.published %}{{ nice_date(p.published) }}{% if p.date_guessed %} <span class="muted small">(worked out from
+      “{{ p.date_text }}”, until the site shows its date)</span>{% endif %}{% else %}<span class="bad">none</span>{% if date_line %}
+      <span class="muted small">(the saved card's date line says “{{ date_line }}”)</span>{% elif date_line is not none %}
+      <span class="muted small">(the saved card's date line is empty)</span>{% endif %}{% endif %}</td></tr>
     <tr><th>Visible to</th><td>{{ p.access }}</td></tr>
     <tr><th>Original</th><td><a href="{{ link(p.url) }}" target="_blank" rel="noopener">{{ p.url }}</a></td></tr>
     <tr><th>Video file</th><td class="small">{{ (p.media or {}).get('video', {}).get('path', '') }}</td></tr>
@@ -169,6 +173,13 @@
     <tr><th>Last read</th><td>{{ p.last_fetched or '' }}</td></tr>
     <tr><th>Problems</th><td class="small">{% for x in p.problems %}<div>{{ x }}</div>{% endfor %}</td></tr>
   </table>
+  <div class="row small" id="debug">
+    <a class="btn ghost small" href="/admin/items/{{ p.id }}/debug.zip" download>{{ icon('download') }} Debug data</a>
+    <span class="hint">Everything the archive holds about this post, for working out what went wrong: what's stored,
+      what this version reads from the saved card and page now, the pages saved from the site, its comments, YouTube
+      and TubeArchivist details, its files on disk (listed, not included) and recent log lines about it. No settings,
+      passwords or tokens.</span>
+  </div>
 </div>
 </div>
 {% endblock %}

@@ -36,7 +36,7 @@ from .. import CONTRACT, FEATURES, NAME, VERSION
 from ..config import SITE_BASE, Paths, new_token
 from ..crawler import Archiver
 from .. import files as files_mod
-from .. import handover, podcast
+from .. import debug, handover, podcast
 from .. import transcripts as transcripts_mod
 from .. import updates as updates_mod
 from ..db import Db, now
@@ -134,6 +134,7 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
     if env_pw and not db.setting("web_password_hash"):
         db.set_setting("web_password_hash", hash_password(env_pw))
 
+    debug.keep_log()           # the newest log lines, for a post's Debug data (0.14.15)
     drop_shared_show_art(db)   # show art that was really the site's own picture, from before 0.4.1
     classify_all(db)           # sorting rules change between versions (0.6.0: by the site's tags)
     archiver = Archiver(db, paths)
@@ -1413,7 +1414,43 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
             raise HTTPException(404, "No such post")
         return render(request, "admin_item.html", p=p, shows=db.q("SELECT id, name FROM shows ORDER BY sort"),
                       tabs=TABS, queued=queued, st=status_obj(), ho=handover_of(p), error=error, tx=transcript_of(p),
-                      imported=imported, tx_error=tx_error, kept=bool(kept))
+                      imported=imported, tx_error=tx_error, kept=bool(kept),
+                      date_line=None if p.get("published") else debug.date_line(paths, p))
+
+    @app.get("/admin/items/{post_id}/debug.zip", dependencies=[Depends(web_auth)])
+    def admin_post_debug_zip(post_id: int):
+        """Everything the archive holds about a post, and what the archiver reads from its saved pages now, in one
+        file for working out what went wrong (asked for by the user on 2026-11-30). No settings, passwords or tokens,
+        and the post's video, audio, pictures and attachments are listed, not included (see debug.py)."""
+        p = db.post(post_id)
+        if not p:
+            raise HTTPException(404, "No such post")
+        primary = ser.primary_of(post_id) or p
+        members = ser.members(primary)
+        api: dict = {}
+        for key, make in (("post", lambda: post_out(p, full=True)), ("item", lambda: item_out(primary, full=True)),
+                          ("post_files", lambda: files_mod.post_files(paths, p)),
+                          ("item_files", lambda: files_mod.item_files(paths, members))):
+            try:
+                api[key] = make()
+            except Exception as e:   # a post the API can't give is worth seeing too
+                api[key] = {"error": f"{type(e).__name__}: {e}"}
+        row = transcripts.row(primary["id"])
+        tx = ({"row": dict(row), "shift": transcripts.shift(primary["id"]),
+               "tries": [{"at": r["at"], "timing": r["timing"]} for r in transcripts.runs(primary["id"])][:20]}
+              if row else None)
+        tmp_dir = paths.data / "tmp"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        fd, name = tempfile.mkstemp(prefix="post-debug-", suffix=".zip", dir=tmp_dir)
+        os.close(fd)
+        try:
+            debug.write_zip(Path(name), db=db, paths=paths, post=p, primary=primary, members=members, api=api,
+                            transcript=tx, version=VERSION)
+        except Exception:
+            Path(name).unlink(missing_ok=True)
+            raise
+        return FileResponse(name, media_type="application/zip", filename=f"jrwi-post-debug-{post_id}.zip",
+                            background=BackgroundTask(lambda: Path(name).unlink(missing_ok=True)))
 
     def transcript_of(p: dict) -> dict | None:
         """The transcript of the episode this post is in, for its admin page, or None."""
