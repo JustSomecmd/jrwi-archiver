@@ -1439,13 +1439,42 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
         tx = ({"row": dict(row), "shift": transcripts.shift(primary["id"]),
                "tries": [{"at": r["at"], "timing": r["timing"]} for r in transcripts.runs(primary["id"])][:20]}
               if row else None)
+        # The episode as computers that hear it see it, and TubeArchivist's own answer now (0.14.17)
+        extra: dict = {}
+        try:
+            job = transcripts.job(primary, members)
+            extra["transcript-job.json"] = job or {
+                "job": None, "why": transcripts.why_no_sound(members) if not transcripts.sound(members)
+                else "its transcript hasn't been read into lines"}
+        except Exception as e:
+            extra["transcript-job.json"] = {"error": f"{type(e).__name__}: {e}"}
+        ta: list = []
+        for yid in dict.fromkeys(e["youtube_id"] for m in members for e in m.get("embeds") or []
+                                 if e.get("kind") == "youtube" and e.get("youtube_id")):
+            transcripts._ta_seen.pop(yid, None)   # asked afresh
+            try:
+                video, why = transcripts.ta_video(yid)
+            except Exception as e:
+                video, why = None, f"{type(e).__name__}: {e}"
+            if video:
+                ta.append({"youtube_id": yid, "title": video.get("title"), "media_url": video.get("media_url"),
+                           "media_size": video.get("media_size"), "size_used": video.get("_size"),
+                           "duration": (video.get("player") or {}).get("duration"),
+                           "published": video.get("published"), "date_downloaded": video.get("date_downloaded"),
+                           "vid_last_refresh": video.get("vid_last_refresh"), "active": video.get("active"),
+                           "channel_id": (video.get("channel") or {}).get("channel_id"),
+                           "streams": [{k: st.get(k) for k in ("type", "codec", "bitrate", "width", "height")}
+                                       for st in video.get("streams") or [] if isinstance(st, dict)]})
+            else:
+                ta.append({"youtube_id": yid, "why": why})
+        extra["tubearchivist.json"] = ta
         tmp_dir = paths.data / "tmp"
         tmp_dir.mkdir(parents=True, exist_ok=True)
         fd, name = tempfile.mkstemp(prefix="post-debug-", suffix=".zip", dir=tmp_dir)
         os.close(fd)
         try:
             debug.write_zip(Path(name), db=db, paths=paths, post=p, primary=primary, members=members, api=api,
-                            transcript=tx, version=VERSION)
+                            transcript=tx, version=VERSION, extra=extra)
         except Exception:
             Path(name).unlink(missing_ok=True)
             raise

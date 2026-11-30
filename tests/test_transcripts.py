@@ -158,7 +158,30 @@ def test_hearings_with_hotwords_dont_count_as_heard():
     runs = [{"model": "large-v3-turbo", "found": 0.33, "sound_size": 5},
             {"model": "medium.en", "found": 0.5, "sound_size": 5, "no_hotwords": True},
             {"model": "small.en", "found": 0.6, "sound_size": 4, "no_hotwords": True}]
-    assert t.heard_with(1, 5, runs) == ["medium.en"]
+    assert t.heard_with(1, {"size": 5}, runs) == ["medium.en"]
+
+
+def test_tubearchivists_copy_is_the_same_sound_after_a_tag_rewrite():
+    """TubeArchivist writes tags into a video's file again when it refreshes it ("Embed metadata"), which changes the
+    file's size and not its sound (0.14.17): a try from the same YouTube video of the same length still counts."""
+    from jrwi.transcripts import Transcripts
+    t = Transcripts.__new__(Transcripts)
+    sound = {"size": 1755200000, "tubearchivist": "Auw_wDtisck", "post_id": 147333, "duration": 11887.0,
+             "timeline": "video", "handed_at": None}
+    old = {"model": "large-v3-turbo", "found": 0.91, "no_hotwords": True, "sound_size": 1755115147,
+           "timeline": "video", "sound_post": 147333, "duration": 11887.4, "at": "2026-11-23T17:47:10+00:00"}
+    assert t.same_sound(old, sound) and t.heard_with(1, sound, [old]) == ["large-v3-turbo"]
+    assert t.same_sound(dict(old, sound_youtube_id="Auw_wDtisck"), sound)
+    # Another video, another length, another post, or a try from before the archived video was handed over: no
+    assert not t.same_sound(dict(old, sound_youtube_id="other"), sound)
+    assert not t.same_sound(dict(old, duration=11850.0), sound)
+    assert not t.same_sound(dict(old, sound_post=147300), sound)
+    assert not t.same_sound(old, dict(sound, handed_at="2026-11-24T10:00:00+00:00"))
+    assert t.same_sound(old, dict(sound, handed_at="2026-11-20T10:00:00+00:00"))
+    # A file in the archive is told by its size alone, as before
+    archived = {"size": 9, "post_id": 147333, "duration": 11887.0, "timeline": "audio"}
+    assert not t.same_sound(dict(old, timeline="audio"), archived)
+    assert t.same_sound(dict(old, sound_size=9), archived)
 
 
 def test_a_word_after_a_pause_starts_where_it_likely_begins():

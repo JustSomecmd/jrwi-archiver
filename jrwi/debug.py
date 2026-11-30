@@ -220,7 +220,7 @@ def _youtube_ids(posts: list[dict]) -> list[str]:
 
 
 def write_zip(target: Path, *, db, paths, post: dict, primary: dict, members: list[dict], api: dict,
-              transcript: dict | None, version: str) -> None:
+              transcript: dict | None, version: str, extra: dict | None = None) -> None:
     """Everything about one post, scrubbed, in one zip at `target`."""
     scrub = Scrubber(db.settings(), paths.data / "cookies.json")
     ids = [m["id"] for m in members] or [post["id"]]
@@ -270,6 +270,7 @@ def write_zip(target: Path, *, db, paths, post: dict, primary: dict, members: li
             "tags": rows(f"SELECT * FROM tags WHERE id IN ({','.join('?' * len(tags))})", tags) if tags else []},
         "files-on-disk.json": files_on_disk,
         "api.json": api,
+        **(extra or {}),
     }
     saved_dir = paths.archive / "posts" / str(post["id"])
     comment_pages = sorted(saved_dir.glob("comments_*.html.gz"))
@@ -294,6 +295,10 @@ def write_zip(target: Path, *, db, paths, post: dict, primary: dict, members: li
             "shows-and-tags.json": "the shows it's placed in and its tags",
             "files-on-disk.json": "its saved files, video, audio and Jellyfin files, with sizes and times",
             "api.json": "the post, its item and their files as the API gives them to the apps",
+            "transcript-job.json": "the episode as a job for hearing, as computers that hear it get it now (which "
+                                   "models count as having heard its sound), or why it isn't one",
+            "tubearchivist.json": "what TubeArchivist says now about its YouTube videos: size, length, when it "
+                                  "downloaded and last refreshed each",
             "log.txt": "log lines about it since the archiver last started",
             "saved/": "the pages saved from the site: its card in the feed, its page and its comment pages"},
     }

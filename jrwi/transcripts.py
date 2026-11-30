@@ -575,7 +575,8 @@ class Transcripts:
         self.paths = paths
         self.status = status
         self.dir = paths.archive / "transcripts"
-        self._ta_seen: dict[str, tuple] = {}     # YouTube ID -> (when, TubeArchivist's video or None, why not, ttl)
+        self._ta_seen: dict[str, tuple] = {}     # YouTube ID -> (when, TubeArchivist's video or None, why not, ttl,
+        #                                          whether TubeArchivist couldn't be asked)
         self._fetch_lock = threading.Lock()
         self._claim_lock = threading.Lock()
         self.hearing: int | None = None   # the item the server's own timing is hearing now, if any
@@ -640,8 +641,38 @@ class Transcripts:
         if not video:
             return None
         from .tubearchivist import TubeArchivist
+        handed = [str((m.get("handover") or {}).get("at") or "") for m in members]
         return {"path": str(self.ta_sound_file(yid)), "timeline": "video", "post_id": yt[0]["id"],
-                "size": video["_size"], "duration": TubeArchivist.duration(video), "tubearchivist": yid}
+                "size": video["_size"], "duration": TubeArchivist.duration(video), "tubearchivist": yid,
+                "handed_at": max(handed) or None}
+
+    @staticmethod
+    def same_sound(rec: dict, sound: dict) -> bool:
+        """Whether a timing or a try was made from this sound. A file is told by its size. TubeArchivist's copy is
+        also told by its YouTube video and length (since 0.14.17): with its "Embed metadata" setting on, TubeArchivist
+        writes tags into a video's file again when it refreshes the video, which changes the file's size and not its
+        sound, so its size alone made every episode heard from it count as unheard (reported by the user and the
+        Winchivist chat on 2026-11-30, for all of Wonderlust)."""
+        if rec.get("sound_size") == sound["size"]:
+            return True
+        yid = sound.get("tubearchivist")
+        if not yid or rec.get("timeline") not in (None, "video"):
+            return False
+        if rec.get("sound_youtube_id"):
+            if rec["sound_youtube_id"] != yid:
+                return False
+        else:
+            # Made before 0.14.17, which didn't note the video: from this post, and after any hand-over, so not from
+            # an archived video that was deleted since
+            if rec.get("sound_post") != sound["post_id"]:
+                return False
+            if sound.get("handed_at") and str(rec.get("at") or "") <= sound["handed_at"]:
+                return False
+        a, b = rec.get("duration"), sound.get("duration")
+        try:
+            return bool(a and b) and abs(float(a) - float(b)) <= 2
+        except (TypeError, ValueError):
+            return False
 
     def why_no_sound(self, members: list[dict]) -> str:
         from .handover import youtube_version
@@ -662,7 +693,7 @@ class Transcripts:
         if hit and time.monotonic() - hit[0] < hit[3]:
             return hit[1], hit[2]
         ta = self._ta()
-        video, why, ttl = None, None, 3600
+        video, why, ttl, unreachable = None, None, 3600, False
         if not ta.configured:
             why, ttl = "TubeArchivist isn't connected in the archiver's Settings, so its copy can't be heard", 60
         else:
@@ -679,9 +710,20 @@ class Transcripts:
                         size = int(r.headers.get("Content-Length") or 0)
                     video = dict(found, _size=int(size or 0), _url=url)
             except Exception as e:   # TubeArchivist down or refusing: said, and asked again in 5 minutes
-                why, ttl = f"TubeArchivist couldn't be asked ({type(e).__name__}: {e})", 300
-        self._ta_seen[youtube_id] = (time.monotonic(), video, why, ttl)
+                why, ttl, unreachable = f"TubeArchivist couldn't be asked ({type(e).__name__}: {e})", 300, True
+        self._ta_seen[youtube_id] = (time.monotonic(), video, why, ttl, unreachable)
         return video, why
+
+    def ta_unreachable(self, members: list[dict]) -> bool:
+        """Whether the episode's sound would be TubeArchivist's copy, and TubeArchivist couldn't be asked about it
+        just now (as opposed to not having it)."""
+        from .handover import youtube_version
+        yt = youtube_version(members)
+        if not yt:
+            return False
+        video, _ = self.ta_video(yt[1]["youtube_id"])
+        hit = self._ta_seen.get(yt[1]["youtube_id"])
+        return video is None and bool(hit and hit[4])
 
     def ta_sound_file(self, youtube_id: str) -> Path:
         return self.paths.data / "transcripts" / "sound" / f"{youtube_id}.mka"
@@ -801,12 +843,18 @@ class Transcripts:
         """Read the transcript into lines. An episode that was timed keeps its timing: the words heard for the timing
         in use are matched to the new lines, without hearing anything again. That's done before anything is written,
         so a pause halfway loses nothing and the transcript is simply read again later."""
+        before = (self.row(primary["id"]) or {}).get("timing") or {}
+        # A timed episode heard from TubeArchivist's copy, while TubeArchivist can't be asked: read later, keeping its
+        # timing, rather than writing its lines without times (0.14.17, the Winchivist chat's ask 4c)
+        if members and before.get("at") and before.get("found") is not None and not self.sound(members) \
+                and self.ta_unreachable(members):
+            raise RuntimeError("TubeArchivist couldn't be asked about the episode's video, so its transcript is read "
+                               "again later, keeping its timing")
         tmp = self.dir / f"{primary['id']}.lines.tmp"
         self.dir.mkdir(parents=True, exist_ok=True)
         self._child(["read", str(self.paths.archive / doc["path"]), str(tmp)], None, should_yield)
         lines = json.loads(tmp.read_text())
         tmp.unlink(missing_ok=True)
-        before = (self.row(primary["id"]) or {}).get("timing") or {}
         again = None
         if members and lines:
             try:
@@ -835,8 +883,8 @@ class Transcripts:
         sound = self.sound(members)
         heard = self._load(self.heard_file(primary["id"])) or {}
         key = heard.get("key") or {}
-        if not sound or not heard.get("words") or before.get("sound_size") != sound["size"] \
-                or key.get("size") != sound["size"] or key.get("model") != before.get("model"):
+        if not sound or not heard.get("words") or not self.same_sound(before, sound) \
+                or key.get("size") != before.get("sound_size") or key.get("model") != before.get("model"):
             return None
         lines = [{"speaker": l["speaker"], "text": l["text"]} for l in lines]
         result, match_took = self._match(primary["id"], lines, self.heard_file(primary["id"]), should_yield)
@@ -925,7 +973,7 @@ class Transcripts:
         result, match_took = self._match(item_id, lines, self.heard_file(item_id), should_yield)
         aligned = self._aligned(result, lines)
         timing = {"source": "server", "timeline": sound["timeline"], "sound_post": sound["post_id"],
-                  "duration": round(total, 1),
+                  "duration": round(total, 1), "sound_youtube_id": sound.get("tubearchivist"),
                   "sound_size": sound["size"], "model": model, "threads": (heard.get("threads_used") or
                                                                              [self.threads()])[-1],
                   "threads_used": heard.get("threads_used") or [self.threads()], "took": heard["took"],
@@ -989,13 +1037,15 @@ class Transcripts:
             duration = probe_duration(Path(sound["path"]))
         row = self.row(primary["id"]) or {}
         timing = row.get("timing") or {}
-        current = timing if timing.get("at") and timing.get("sound_size") == sound["size"] else {}
+        current = timing if timing.get("at") and self.same_sound(timing, sound) else {}
         part = sound["timeline"]
         return {"item_id": primary["id"], "title": primary.get("title"), "lines": len(lines),
                 "timed": bool(row.get("aligned")),
                 "timed_with": current.get("model") if current.get("found") is not None else None,
                 "found": current.get("found"), "source": current.get("source") if current else None,
-                "heard_with": self.heard_with(primary["id"], sound["size"], runs),
+                "heard_with": self.heard_with(primary["id"], sound, runs),
+                # v0.32: timed, from a sound other than this one (another file, or another video or length)
+                "sound_changed": bool(row.get("aligned") and timing.get("at") and not current),
                 "sound": {"post_id": sound["post_id"], "timeline": part, "size": sound["size"],
                           "duration": round(float(duration), 1) if duration else None,
                           "url": (f"/api/transcripts/sound/{sound['post_id']}" if sound.get("tubearchivist") else
@@ -1005,14 +1055,14 @@ class Transcripts:
                 "program": pc_program_version(),
                 "claimed": (self.claims() if claims is None else claims).get(primary["id"])}
 
-    def heard_with(self, item_id: int, size: int, runs: list[dict] | None = None) -> list[str]:
+    def heard_with(self, item_id: int, sound: dict, runs: list[dict] | None = None) -> list[str]:
         """The models that have heard this sound to the end and been matched, here or on another computer."""
         if runs is None:
             runs = [r["timing"] for r in self.runs(item_id)]
         # Only hearings without hotwords count (0.14.7), so run --all hears what was heard with them once more
         return sorted({t["model"] for t in runs if t and t.get("model") and t.get("found") is not None
                        and t.get("no_hotwords")
-                       and t.get("sound_size", size) == size})
+                       and (t.get("sound_size") is None or self.same_sound(t, sound))})
 
     def jobs(self, ser, limit: int | None = 20, every: bool = False) -> dict:
         """Episodes as jobs, newest first: those not timed yet, or with every, every episode whose transcript has
@@ -1132,6 +1182,7 @@ class Transcripts:
                       "compute_type": str(res.get("compute_type") or "")[:20] or None,
                       "program": str(res.get("program") or "")[:20] or None,
                       "timeline": sound["timeline"], "sound_post": sound["post_id"],
+                      "sound_youtube_id": sound.get("tubearchivist"),
                       "duration": round(float(res.get("until") or sound["duration"] or 0), 1) or None,
                       "sound_size": sound["size"], "model": model, "threads": threads, "workers": workers,
                       "threads_used": [threads] if threads else [], "batch": num("batch", int),
@@ -1151,7 +1202,7 @@ class Transcripts:
         # in use when it found more of the transcript's words than the best of these (v0.25)
         row = self.row(item_id) or {}
         current = row.get("timing") or {}
-        if not (current.get("at") and current.get("found") is not None and current.get("sound_size") == sound["size"]):
+        if not (current.get("at") and current.get("found") is not None and self.same_sound(current, sound)):
             current = {}
         before = None
         if current:
@@ -1214,7 +1265,7 @@ class Transcripts:
             if not row or not sound:
                 continue
             timing = row["timing"] or {}
-            if timing.get("at") and timing.get("sound_size", sound["size"]) == sound["size"]:
+            if timing.get("at") and (timing.get("sound_size") is None or self.same_sound(timing, sound)):
                 continue   # done, or tried: a mismatch stays as it is until the transcript or the sound changes
             out.append((primary, members, doc))
         return out

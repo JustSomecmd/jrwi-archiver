@@ -900,7 +900,7 @@ def test_api_for_the_apps(app, client):
     """Contract v0.17: tags, the feed, Continue watching, Stop, the archive's stats, and the ping saying it has them."""
     from jrwi import CONTRACT, FEATURES
     ping = TestClient(app).get("/api/ping").json()   # needs no token
-    assert ping["contract"] == CONTRACT == "0.31" and set(ping["features"]) == set(FEATURES)
+    assert ping["contract"] == CONTRACT == "0.32" and set(ping["features"]) == set(FEATURES)
     assert {"post_progress", "tags", "continue", "stop", "feed", "stats"} <= set(ping["features"])
 
     # Tags: listed with counts, picked by name whatever the capitals, and found by q
@@ -1195,7 +1195,8 @@ def test_post_debug_data(app):
         z = zipfile.ZipFile(io.BytesIO(r.content))
         names = set(z.namelist())
         assert {"about.json", "post.json", "item.json", "read-now.json", "comments.json", "youtube.json", "api.json",
-                "files-on-disk.json", "log.txt", "saved/card.html", "saved/page.html"} <= names
+                "files-on-disk.json", "log.txt", "saved/card.html", "saved/page.html", "transcript-job.json",
+                "tubearchivist.json"} <= names
         assert any(n.startswith("saved/comments_") for n in names)
         assert json.loads(z.read("post.json"))["id"] == 298 and json.loads(z.read("item.json"))["item_id"] == 300
         now_read = json.loads(z.read("read-now.json"))
@@ -1211,6 +1212,11 @@ def test_post_debug_data(app):
         assert b"[removed]" in z.read("saved/card.html")
         page = web.get("/admin/items/298").text
         assert "/admin/items/298/debug.zip" in page and "Debug data" in page
+        # An episode heard from TubeArchivist's copy: the job and TubeArchivist's answer now (0.14.17)
+        z297 = zipfile.ZipFile(io.BytesIO(web.get("/admin/items/297/debug.zip").content))
+        ta = json.loads(z297.read("tubearchivist.json"))
+        assert isinstance(ta, list) and all("youtube_id" in v and ("size_used" in v or "why" in v) for v in ta), ta
+        assert "transcript-job.json" in z297.namelist()
         # A post without a date says what its saved card's date line holds
         published = db.post(298)["published"]
         db.update("posts", "id", 298, {"published": None})
@@ -1854,6 +1860,44 @@ def test_youtube_only_episodes_are_heard_from_tubearchivist(app, client, monkeyp
     assert not Path(sound["path"]).exists()
     lines = client.get("/api/transcript/295").json()
     assert lines["aligned"] and lines["lines"][1]["start"] is not None
+    model = row["timing"]["model"]
+    assert row["timing"]["sound_youtube_id"] == "JRWI136ytAA"
+    job = client.get("/api/transcripts/jobs/297").json()
+    assert job["timed_with"] == model and job["heard_with"] == [model] and job["sound_changed"] is False, job
+    # TubeArchivist writes its tags into the file again ("Embed metadata"): another size, the same sound (0.14.17)
+    real = tx.ta_video
+
+    def rewritten(yid, size=4096, length=None):
+        v, why = real(yid)
+        if v:
+            v = dict(v, _size=v["_size"] + size)
+            if length:
+                v["player"] = dict(v.get("player") or {}, duration=length)
+        return v, why
+    tx._ta_seen.clear()
+    monkeypatch.setattr(tx, "ta_video", rewritten)
+    job = client.get("/api/transcripts/jobs/297").json()
+    assert job["sound"]["size"] == sound["size"] + 4096, job["sound"]
+    assert job["timed_with"] == model and job["heard_with"] == [model] and job["sound_changed"] is False, job
+    assert 297 not in [p[0]["id"] for p in tx.to_time(tx.items(scheduler.ser))]   # the server leaves it too
+    # Another length is another video: heard again, and the job says its timing is from another sound
+    monkeypatch.setattr(tx, "ta_video", lambda yid: rewritten(yid, length=99.0))
+    job = client.get("/api/transcripts/jobs/297").json()
+    assert job["timed"] and job["timed_with"] is None and job["heard_with"] == [] and job["sound_changed"], job
+    monkeypatch.setattr(tx, "ta_video", real)
+    # TubeArchivist away while the transcript is read again: its timing stays, and it's read later (ask 4c)
+    tx._ta_seen.clear()
+
+    class Away:
+        configured = True
+
+        def video(self, yid):
+            raise ConnectionError("down")
+    monkeypatch.setattr(tx, "_ta", lambda: Away())
+    doc = {"path": row["document"], "size": row["doc_size"]}
+    with pytest.raises(RuntimeError, match="read again later"):
+        tx.read(db.post(297), doc, lambda: False, [db.post(297)] + db.q("SELECT * FROM posts WHERE pair_id=297"))
+    assert db.one("SELECT aligned FROM transcripts WHERE item_id=297")["aligned"] == 1
     # Without TubeArchivist, it's left out, saying why
     tx._ta_seen.clear()
     monkeypatch.setattr(tx, "_ta", lambda: type("T", (), {"configured": False})())
