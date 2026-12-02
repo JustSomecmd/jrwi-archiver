@@ -55,6 +55,12 @@
     <code>{{ s.api_token }}</code>
     <div class="hint">Enter this in Tubedroid's JRWI settings along with this server's address.</div>
     <label class="check"><input type="checkbox" name="regenerate_token"> Make a new token (the old one stops working)</label>
+    <label>Coordinator token</label>
+    {% if s.coordinator_token %}<code>{{ s.coordinator_token }}</code>{% else %}<div class="hint">None yet.</div>{% endif %}
+    <div class="hint">A second token for the media coordinator, so it can be taken back without changing the apps'.</div>
+    <label class="check"><input type="radio" name="coordinator_token" value="" checked> Keep as it is</label>
+    <label class="check"><input type="radio" name="coordinator_token" value="new"> Make a new one{% if s.coordinator_token %} (the old one stops working){% endif %}</label>
+    {% if s.coordinator_token %}<label class="check"><input type="radio" name="coordinator_token" value="remove"> Take it back</label>{% endif %}
     <label for="pub">This server's address</label>
     <input id="pub" type="url" name="public_url" value="{{ s.public_url }}" placeholder="http://192.168.1.20:8090">
     <div class="hint">Used in the podcast feed: <code>/api/feed.xml?token=…</code></div>

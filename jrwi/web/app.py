@@ -194,14 +194,21 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
     def session_ok(request: Request) -> bool:
         return bool(request.session.get("auth")) and request.session.get("pw") == (db.setting("web_password_hash") or "")[-12:]
 
-    def token_ok(request: Request) -> bool:
-        token = db.setting("api_token")
+    def given_token(request: Request) -> str | None:
         given = request.query_params.get("token")
         header = request.headers.get("Authorization", "")
         if header.lower().startswith(("token ", "bearer ")):
             given = header.split(" ", 1)[1].strip()
+        return given
+
+    def same(given: str | None, token: str | None) -> bool:
         # As bytes: a token with characters outside ASCII is simply wrong, rather than an error
         return bool(token and given and hmac.compare_digest(given.encode(), token.encode()))
+
+    def token_ok(request: Request) -> bool:
+        """The apps' token, or the coordinator's (0.15.0), which can be taken back on its own."""
+        given = given_token(request)
+        return same(given, db.setting("api_token")) or same(given, db.setting("coordinator_token"))
 
     def api_auth(request: Request) -> None:
         if not (token_ok(request) or session_ok(request)):
@@ -454,6 +461,32 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
     def api_item(post_id: int):
         return item_out(get_primary(post_id), full=True)
 
+    @app.get("/api/items/{post_id}/next", dependencies=[Depends(api_auth)])
+    def api_item_next(post_id: int, show: str | None = None, tab: str | None = None, kind: str | None = None,
+                      include_locked: bool = False):
+        """The item after this one in a show's tab, in the tab's own order, oldest first (v0.33): what an app plays
+        next, without reading the whole tab. The item's own show and main tab unless others are given (an item
+        placed in another show follows that show's order there). kind=video or audio skips items without one.
+        null after the last."""
+        primary = get_primary(post_id)
+        show = show or primary["show_id"] or "other"
+        tab = tab or primary["tab"] or "posts"
+        sql, args = item_query(show=show, tab=tab, kind=kind, order="asc", include_locked=include_locked)
+        ids = [r["id"] for r in db.q(sql.replace("SELECT *", "SELECT id", 1), args)]
+        if primary["id"] not in ids:
+            # A kind filter can leave out the item itself; then find its place in the whole tab
+            whole, wargs = item_query(show=show, tab=tab, order="asc", include_locked=True)
+            every = [r["id"] for r in db.q(whole.replace("SELECT *", "SELECT id", 1), wargs)]
+            if primary["id"] not in every:
+                raise HTTPException(404, "this item isn't in that show's tab")
+            wanted = set(ids)
+            after = every[every.index(primary["id"]) + 1:]
+            following = next((i for i in after if i in wanted), None)
+        else:
+            at = ids.index(primary["id"])
+            following = ids[at + 1] if at + 1 < len(ids) else None
+        return item_out(db.post(following)) if following else None
+
     @app.get("/api/items/{post_id}/comments", dependencies=[Depends(api_auth)])
     def api_comments(post_id: int, page: int = 1, page_size: int = 50):
         return ser.comments(get_primary(post_id), max(1, page), max(1, min(page_size, 200)))
@@ -515,11 +548,41 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
                     "parent_id, date, rowid AS n FROM comments")
         commenters = commenter_groups(rows)
         top = sorted(commenters, key=lambda g: (-g["count"], -g["likes"], g["newest"]["author_name"].lower()))[:10]
-        return {"checks": checks, "files": files_summary(),
+        return {"checks": checks, "files": files_summary(), "shows": show_counts(),
                 "comments": {"total": len(rows), "replies": sum(1 for r in rows if r["parent_id"]),
                              "commenters": len(commenters),
                              "top": [{**ser.author(g["newest"]), "count": g["count"], "likes": g["likes"]}
                                      for g in top]}}
+
+    def show_counts() -> list[dict]:
+        """Items per show and tab, as the tabs list them (an item counts in every place its tags put it), with how
+        many of them were started and watched (v0.33). Locked and gone items aren't counted, as the tabs leave them
+        out."""
+        items = db.q("SELECT id, show_id, tab, places FROM posts WHERE pair_id IS NULL "
+                     "AND status NOT IN ('gone', 'locked')")
+        state: dict[int, tuple[bool, bool]] = {}
+        for r in db.q("SELECT COALESCE(p.pair_id, p.id) AS item, pr.position, pr.finished FROM progress pr "
+                      "JOIN posts p ON p.id = pr.post_id"):
+            started, watched = state.get(r["item"], (False, False))
+            state[r["item"]] = (started or (r["position"] or 0) >= 10 or bool(r["finished"]),
+                                watched or bool(r["finished"]))
+        names = {r["id"]: r["name"] for r in db.q("SELECT id, name FROM shows")}
+        shows: dict[str, dict] = {}
+        for it in items:
+            places = {((it["show_id"] or "other"), (it["tab"] or "posts"))}
+            for p in it.get("places") or []:
+                if ":" in p:
+                    places.add(tuple(p.split(":", 1)))
+            started, watched = state.get(it["id"], (False, False))
+            for show_id, tab in places:
+                s = shows.setdefault(show_id, {"show": show_id, "name": names.get(show_id), "items": 0, "tabs": {}})
+                t = s["tabs"].setdefault(tab, {"items": 0, "started": 0, "watched": 0})
+                t["items"] += 1
+                t["started"] += started
+                t["watched"] += watched
+            for show_id in {s for s, _ in places}:
+                shows[show_id]["items"] += 1
+        return sorted(shows.values(), key=lambda s: s["show"])
 
     def commenter_groups(rows: list[dict]) -> list[dict]:
         """Comments by member: by their member ID, so a member who changed their name counts once. Comments
@@ -744,11 +807,15 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
             raise HTTPException(400, str(e))
 
     @app.get("/api/events", dependencies=[Depends(api_auth)])
-    def api_events(since: str | None = None):
-        if not since:
-            since = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(timespec="seconds")
-        rows = db.q("SELECT * FROM events WHERE at > ? ORDER BY id", (since,))
-        return [{"type": r["type"], "at": r["at"], "post_id": r["post_id"], "title": r["title"],
+    def api_events(since: str | None = None, after: int | None = None):
+        """Events after a time, or (v0.33) after an event's id, which misses nothing made in the same second."""
+        if after is not None:
+            rows = db.q("SELECT * FROM events WHERE id > ? ORDER BY id LIMIT 1000", (after,))
+        else:
+            if not since:
+                since = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(timespec="seconds")
+            rows = db.q("SELECT * FROM events WHERE at > ? ORDER BY id", (since,))
+        return [{"id": r["id"], "type": r["type"], "at": r["at"], "post_id": r["post_id"], "title": r["title"],
                  "message": r["message"]} for r in rows]
 
     @app.get("/api/problems", dependencies=[Depends(api_auth)])
@@ -1228,6 +1295,10 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
                 request.session.update(auth=True, pw=db.setting("web_password_hash")[-12:])
         if form.get("regenerate_token"):
             db.set_setting("api_token", new_token())
+        if form.get("coordinator_token") == "new":
+            db.set_setting("coordinator_token", new_token())
+        elif form.get("coordinator_token") == "remove":
+            db.set_setting("coordinator_token", "")
         return RedirectResponse("/admin/settings?saved=1", 303)
 
     @app.post("/admin/updates/check", dependencies=[Depends(web_auth)])

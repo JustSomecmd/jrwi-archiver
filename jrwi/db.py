@@ -60,7 +60,8 @@ CREATE TABLE IF NOT EXISTS pages (
 );
 
 CREATE TABLE IF NOT EXISTS progress (
-    post_id INTEGER PRIMARY KEY, position REAL, duration REAL, finished INTEGER, updated_at TEXT, timeline TEXT
+    post_id INTEGER PRIMARY KEY, position REAL, duration REAL, finished INTEGER, updated_at TEXT, timeline TEXT,
+    device TEXT, player TEXT
 );
 
 CREATE TABLE IF NOT EXISTS events (
@@ -143,7 +144,7 @@ class Db:
                             "episode_sort": "REAL", "published_at": "TEXT", "date_guessed": "INTEGER DEFAULT 0"},
                   "shows": {"source": "TEXT", "art": "TEXT", "art_source": "TEXT", "art_options": "TEXT DEFAULT '[]'",
                             "seasons": "TEXT DEFAULT '[]'"},
-                  "progress": {"timeline": "TEXT"},
+                  "progress": {"timeline": "TEXT", "device": "TEXT", "player": "TEXT"},
                   "youtube_videos": {"channel_id": "TEXT"},
                   "comments": {"pinned": "INTEGER DEFAULT 0", "link": "TEXT", "author_badges": "TEXT DEFAULT '[]'", "author_color": "TEXT",
                                "author_id": "TEXT"}}

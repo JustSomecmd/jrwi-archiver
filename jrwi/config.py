@@ -70,6 +70,7 @@ DEFAULTS: dict = {
     "transcript_model": "small.en",  # faster-whisper model: base.en, small.en or medium.en
     "transcript_threads": 0,       # processor threads for it; 0 = half of them, at most 8
     "api_token": "",
+    "coordinator_token": "",       # a second API token, for the media coordinator (0.15.0)
     "web_password_hash": "",
     "session_secret": "",
 }

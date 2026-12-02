@@ -29,7 +29,7 @@ COMMENT_PAGES = 200       # saved comment pages put in at most
 REMOVED = "[removed]"
 
 SECRET_SETTINGS = ("site_email", "site_password", "notify_url", "ta_token", "podcast_feed", "api_token",
-                   "web_password_hash", "session_secret")
+                   "coordinator_token", "web_password_hash", "session_secret")
 SECRET_ENV = ("JRWI_EMAIL", "JRWI_PASSWORD", "JRWI_WEB_PASSWORD", "JRWI_TOKEN")
 
 # ------------------------------------------------------------------ the log

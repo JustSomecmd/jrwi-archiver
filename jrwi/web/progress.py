@@ -35,24 +35,61 @@ class Progress:
         if video and members and any(m["id"] == post_id and (m.get("handover") or {}).get("status") == "done"
                                      for m in members):
             return "video"
+        # The YouTube post of an episode whose archived video is kept: its own timeline once the gap between the two
+        # videos has been measured through TubeArchivist's copy (v0.33), as its transcript is since v0.27
+        if members and Progress._upload_shift(members, post_id) is not None:
+            return "youtube"
         return None
 
     @staticmethod
-    def _convert(position: float, src: str | None, dest: str | None, offset: float) -> float:
-        if src == "video" and dest == "audio":
-            return position + offset
-        if src == "audio" and dest == "video":
-            return position - offset
+    def _upload_shift(members: list[dict], post_id: int | None = None) -> float | None:
+        """How much later the same moment is in the YouTube upload than in the kept archived video, as the archiver
+        measured it (handover.yt_shift); for that upload's post when post_id is given. None when not known."""
+        for m in members:
+            h = m.get("handover") or {}
+            if (post_id is None or h.get("youtube_post") == post_id) and h.get("status") != "done" \
+                    and h.get("yt_shift_checked") and h.get("yt_shift") is not None:
+                return float(h["yt_shift"])
+        return None
+
+    @staticmethod
+    def _convert(position: float, src: str | None, dest: str | None, offset: float, shift: float = 0.0) -> float:
+        """From one version's timeline to another's, through the video's: audio = video + offset (the item's sync),
+        youtube = video + shift (the kept archived video's gap to its YouTube upload)."""
+        if src == dest:
+            return position
+        if src == "audio":
+            position -= offset
+        elif src == "youtube":
+            position -= shift
+        if dest == "audio":
+            position += offset
+        elif dest == "youtube":
+            position += shift
         return position
+
+    def _part(self, timeline: str | None, post_id: int, video: dict | None, audio: dict | None,
+              members: list[dict]) -> dict:
+        """The version a timeline belongs to, for its length."""
+        if timeline == "youtube":
+            for m in members:
+                if m["id"] != post_id:
+                    continue
+                for e in m["embeds"] or []:
+                    if e.get("kind") == "youtube" and e.get("youtube_id"):
+                        ta = self.db.one("SELECT duration FROM youtube_videos WHERE youtube_id=?", (e["youtube_id"],))
+                        return {"duration": m["duration"] or (ta["duration"] if ta else None)}
+            return {}
+        return {"video": video, "audio": audio}.get(timeline) or {}
 
     def get(self, post: dict) -> dict:
         primary, members, video, audio = self._item(post)
         found = self.read(post["id"], primary, members, video, audio)
         if found:
             return found
-        part = {"video": video, "audio": audio}.get(self._timeline(post["id"], video, audio, members)) or {}
+        part = self._part(self._timeline(post["id"], video, audio, members), post["id"], video, audio, members)
         return {"post_id": post["id"], "position": 0.0, "duration": part.get("duration"), "finished": False,
-                "updated_at": None}
+                "updated_at": None, "device": None, "player": None}
 
     def of_item(self, primary: dict, members: list[dict], video: dict | None, audio: dict | None) -> dict | None:
         """The item's progress in its main post's timeline (contract v0.10), or None when it was never played."""
@@ -61,7 +98,7 @@ class Progress:
     def read(self, post_id: int, primary: dict, members: list[dict], video: dict | None,
              audio: dict | None) -> dict | None:
         timeline = self._timeline(post_id, video, audio, members)
-        part = {"video": video, "audio": audio}.get(timeline) or {}
+        part = self._part(timeline, post_id, video, audio, members)
         duration = part.get("duration")
         ids = [m["id"] for m in members]
         marks = ",".join("?" * len(ids))
@@ -73,13 +110,15 @@ class Progress:
         if saved_in is None:  # saved before v0.9: in the timeline of the post it was saved under
             saved_in = self._timeline(row["post_id"], video, audio, members) or "audio"
         sync = self.ser.sync_of(primary, video, audio)
-        position = self._convert(row["position"] or 0.0, saved_in, timeline, sync["offset"] if sync else 0.0)
+        position = self._convert(row["position"] or 0.0, saved_in, timeline, sync["offset"] if sync else 0.0,
+                                 self._upload_shift(members) or 0.0)
         if duration:
             position = min(position, duration)
         if saved_in == timeline and duration is None:
             duration = row["duration"]
         return {"post_id": post_id, "position": round(max(0.0, position), 2), "duration": duration,
-                "finished": bool(row["finished"]), "updated_at": row["updated_at"]}
+                "finished": bool(row["finished"]), "updated_at": row["updated_at"],
+                "device": row["device"], "player": row["player"]}
 
     @staticmethod
     def when(value) -> str | None:
@@ -100,11 +139,12 @@ class Progress:
         primary, members, video, audio = self._item(post)
         timeline = self._timeline(post["id"], video, audio, members)
         made = self.when(body.get("updated_at"))
+        device, player = self.label(body.get("device")), self.label(body.get("player"))
         position = max(0.0, float(body.get("position") or 0))
         finished = body.get("finished")
         if finished is None:
             # Left to the archive (v0.22): watched once close enough to the end of the version played
-            part = {"video": video, "audio": audio}.get(timeline) or {}
+            part = self._part(timeline, post["id"], video, audio, members)
             length = body.get("duration") or part.get("duration")
             if length:
                 finished = self.near_end(position, float(length))
@@ -123,8 +163,20 @@ class Progress:
             self.db.upsert("progress", "post_id", {
                 "post_id": primary["id"], "position": position,
                 "duration": body.get("duration"), "finished": bool(finished),
-                "timeline": timeline, "updated_at": made or now()})
+                "timeline": timeline, "updated_at": made or now(),
+                "device": device, "player": player})
         return self.get(post)
+
+    @staticmethod
+    def label(value) -> str | None:
+        """Which device and which player made a save (v0.33), as the app names them: kept as given, up to 64
+        characters, so a coordinator can tell its own saves from others' and apps can tell players apart."""
+        if value is None:
+            return None
+        if not isinstance(value, (str, int)):
+            raise ValueError("device and player are strings")
+        text = str(value).strip()[:64]
+        return text or None
 
     def watched_left(self) -> float:
         """Seconds before the end at which an episode counts as watched (the setting is in minutes)."""

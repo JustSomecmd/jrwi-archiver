@@ -349,6 +349,13 @@ def test_progress_is_shared_between_video_and_audio(app, client):
     assert audio["post_id"] == 298 and abs(audio["position"] - (10 + offset)) < 0.01
     client.put("/api/progress/298", json={"position": 5})
     assert abs(client.get("/api/progress/300").json()["position"] - (5 - offset)) < 0.01
+    # Which device and player saved it (v0.33), kept as given and given back; a save without them has none
+    saved = client.put("/api/progress/298", json={"position": 5, "device": " Pixel ", "player": "p-1"}).json()
+    assert saved["device"] == "Pixel" and saved["player"] == "p-1"
+    assert client.get("/api/progress/300").json()["device"] == "Pixel"
+    assert client.put("/api/progress/298", json={"position": 5, "device": {"x": 1}}).status_code == 400
+    assert client.get("/api/progress/300").json()["device"] == "Pixel"   # a refused save changes nothing
+    assert client.put("/api/progress/298", json={"position": 5}).json()["device"] is None
     # One place per episode, kept under the item's main post
     assert [r["post_id"] for r in db.q("SELECT post_id FROM progress WHERE post_id IN (298, 300)")] == [300]
     client.put("/api/progress/298", json={"position": 19.9, "finished": True})
@@ -896,11 +903,63 @@ def test_feed_by_tag(app):
     assert 'href="/?tag=RIPTIDE"' in web.get("/items/300").text           # the post page's tags too
 
 
+def test_for_the_coordinator(app, client):
+    """Contract v0.33, the archiver's part of the coordinator's phase 0: events by id, the next episode, counts per
+    show, and a token of the coordinator's own."""
+    db = app.state.db
+    # Two events in the same second: `since` with the first one's time misses the second, `after` its id doesn't
+    db.event("check_failed", "one")
+    db.event("check_failed", "two")
+    mine = [e for e in client.get("/api/events").json() if e["message"] in ("one", "two")]
+    assert [e["message"] for e in mine] == ["one", "two"] and mine[1]["id"] > mine[0]["id"]
+    after = client.get(f"/api/events?after={mine[0]['id']}").json()
+    assert [e["message"] for e in after] == ["two"]
+    assert client.get(f"/api/events?after={mine[1]['id']}").json() == []
+
+    # The next episode: as the tab lists it, oldest first, and null after the last
+    tab = client.get("/api/shows/riptide/items?tab=episodes&order=asc&page_size=200").json()["items"]
+    ids = [i["id"] for i in tab]
+    assert len(ids) >= 2
+    nxt = client.get(f"/api/items/{ids[0]}/next").json()
+    assert nxt["id"] == ids[1] and "progress" in nxt
+    assert client.get(f"/api/items/{ids[-1]}/next").json() is None
+    # Asked through another version of the item: the same answer
+    other = next((v["post_id"] for v in client.get(f"/api/items/{ids[0]}").json().get("versions") or []
+                  if v["post_id"] != ids[0]), None)
+    if other:
+        assert client.get(f"/api/items/{other}/next").json()["id"] == ids[1]
+    assert client.get(f"/api/items/{ids[0]}/next?show=nobody&tab=episodes").status_code == 404
+    assert client.get("/api/items/999999/next").status_code == 404
+
+    # Counts per show and tab in the stats, as the tabs list them
+    shows = {s["show"]: s for s in client.get("/api/stats").json()["shows"]}
+    eps = shows["riptide"]["tabs"]["episodes"]
+    assert eps["items"] == len(ids) and 0 <= eps["watched"] <= eps["started"] <= eps["items"]
+
+    # The coordinator's token: none at first, made and taken back on Settings, alone
+    web = TestClient(app)
+    web.post("/login", data={"password": "test-password"})
+    bare = TestClient(app)
+    assert not db.setting("coordinator_token")
+    form = {"recheck_days": "60", "video": "on", "audio": "on", "images": "on", "attachments": "on",
+            "comments": "on", "public_pages": "on", "update_check": "on", "ta_url": db.setting("ta_url") or ""}
+    web.post("/admin/settings", data={**form, "coordinator_token": "new"})
+    token = db.setting("coordinator_token")
+    assert token and token != db.setting("api_token")
+    assert bare.get("/api/stats", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+    assert client.get("/api/stats").status_code == 200   # the apps' token still works
+    assert token in web.get("/admin/settings").text
+    web.post("/admin/settings", data={**form, "coordinator_token": "remove"})
+    assert not db.setting("coordinator_token")
+    assert bare.get("/api/stats", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+    assert client.get("/api/stats").status_code == 200
+
+
 def test_api_for_the_apps(app, client):
     """Contract v0.17: tags, the feed, Continue watching, Stop, the archive's stats, and the ping saying it has them."""
     from jrwi import CONTRACT, FEATURES
     ping = TestClient(app).get("/api/ping").json()   # needs no token
-    assert ping["contract"] == CONTRACT == "0.32" and set(ping["features"]) == set(FEATURES)
+    assert ping["contract"] == CONTRACT == "0.33" and set(ping["features"]) == set(FEATURES)
     assert {"post_progress", "tags", "continue", "stop", "feed", "stats"} <= set(ping["features"])
 
     # Tags: listed with counts, picked by name whatever the capitals, and found by q
@@ -1349,6 +1408,14 @@ def test_video_handed_over_to_tubearchivist(app, client):
     assert archiver.run_check()["result"] == "ok"            # not measured again for the same copy
     assert db.post(297)["handover"]["yt_shift_at"] == measured_at
     assert "its transcript is moved to match" in web.get("/admin/items/297").text
+    # Progress too (v0.33): the YouTube post's place is in the YouTube video's own timeline, 3 s later, so a
+    # coordinator writes TubeArchivist's copy the right place; a save there comes back in the archived video's
+    yt_at = client.get("/api/progress/295").json()
+    assert yt_at["post_id"] == 295 and abs(yt_at["position"] - (5.0 + h["yt_shift"])) < 0.01, yt_at
+    client.put("/api/progress/295", json={"position": 11.0, "device": "coordinator"})
+    back = client.get("/api/progress/297").json()
+    assert abs(back["position"] - (11.0 - h["yt_shift"])) < 0.01 and back["device"] == "coordinator", back
+    client.put("/api/progress/297", json={"position": 5.0, "duration": 20.0, "finished": False})
     web.post("/admin/settings", data={"ta_url": f"http://127.0.0.1:{PORT}/ta", "ta_token": "ta-test-token",
                                       "handover": "on", "recheck_days": "60", "video": "on", "audio": "on",
                                       "images": "on", "attachments": "on", "comments": "on", "public_pages": "on"})
