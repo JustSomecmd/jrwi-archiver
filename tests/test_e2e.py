@@ -996,6 +996,13 @@ def test_stream_for_the_coordinator(app, client):
     prog = next(b for b in blocks if b.startswith("event: progress"))
     data = json.loads(prog.split("data: ", 1)[1])
     assert data["item_id"] == 300 and data["device"] == "Pixel" and data["player"] == "p-9" and "id:" not in prog
+    # Progress saved since a time (v0.35): oldest first, paged, every version's place
+    first = client.get("/api/progress?since=2000-01-01T00:00:00%2B00:00&limit=1").json()
+    assert len(first["items"]) == 1 and "versions" in first["items"][0] and first["next_since"]
+    assert client.get("/api/progress?since=2000-01-01").status_code == 400   # needs an offset
+    assert client.get("/api/progress?since=not-a-time").status_code == 400
+    later = client.get("/api/progress?since=2999-01-01T00:00:00Z").json()   # the future counts as now
+    assert all(i["updated_at"] >= first["items"][0]["updated_at"] for i in later["items"])
     # Only with the token, and not more streams than it can hold
     assert TestClient(app).get("/api/stream").status_code == 401
     for _ in range(live.MAX_STREAMS):
@@ -1020,7 +1027,7 @@ def test_stream_for_the_coordinator(app, client):
     finally:
         db.set_setting("jobs_todo", saved[0])
         db.set_setting("jobs_announced", saved[1])
-    assert {"stream", "ta_seen", "job_events", "transcript_events", "files_changed"} <= \
+    assert {"stream", "ta_seen", "job_events", "transcript_events", "files_changed", "progress_since"} <= \
         set(client.get("/api/ping").json()["features"])
 
 
@@ -1028,7 +1035,7 @@ def test_api_for_the_apps(app, client):
     """Contract v0.17: tags, the feed, Continue watching, Stop, the archive's stats, and the ping saying it has them."""
     from jrwi import CONTRACT, FEATURES
     ping = TestClient(app).get("/api/ping").json()   # needs no token
-    assert ping["contract"] == CONTRACT == "0.34" and set(ping["features"]) == set(FEATURES)
+    assert ping["contract"] == CONTRACT == "0.35" and set(ping["features"]) == set(FEATURES)
     assert {"post_progress", "tags", "continue", "stop", "feed", "stats"} <= set(ping["features"])
 
     # Tags: listed with counts, picked by name whatever the capitals, and found by q
@@ -1484,7 +1491,16 @@ def test_video_handed_over_to_tubearchivist(app, client):
     client.put("/api/progress/295", json={"position": 11.0, "device": "coordinator"})
     back = client.get("/api/progress/297").json()
     assert abs(back["position"] - (11.0 - h["yt_shift"])) < 0.01 and back["device"] == "coordinator", back
-    client.put("/api/progress/297", json={"position": 5.0, "duration": 20.0, "finished": False})
+    client.put("/api/progress/297", json={"position": 5.0, "duration": 20.0, "finished": False, "device": "Pixel"})
+    # What changed since a time (v0.35), with every version's own place: the archived video's for Jellyfin, the
+    # YouTube post's for TubeArchivist
+    saved_at = client.get("/api/progress/297").json()["updated_at"]
+    changed = client.get(f"/api/progress?since={saved_at.replace('+', '%2B')}").json()
+    mine = next(i for i in changed["items"] if i["item_id"] == 297)
+    places = {v["post_id"]: v for v in mine["versions"]}
+    assert mine["device"] == "Pixel" and places[297]["version"] == "video" and places[297]["position"] == 5.0
+    assert places[295]["version"] == "youtube" and abs(places[295]["position"] - (5.0 + h["yt_shift"])) < 0.01
+    assert not places[297]["handed_over"]
     web.post("/admin/settings", data={"ta_url": f"http://127.0.0.1:{PORT}/ta", "ta_token": "ta-test-token",
                                       "handover": "on", "recheck_days": "60", "video": "on", "audio": "on",
                                       "images": "on", "attachments": "on", "comments": "on", "public_pages": "on"})

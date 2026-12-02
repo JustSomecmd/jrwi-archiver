@@ -92,6 +92,40 @@ class Progress:
         return {"post_id": post["id"], "position": 0.0, "duration": part.get("duration"), "finished": False,
                 "updated_at": None, "device": None, "player": None}
 
+    def changed_since(self, since: str, limit: int = 200) -> dict:
+        """Every episode whose progress was saved at or after a time (v0.35), oldest save first, for the media
+        coordinator to catch up after a restart or a dropped stream. Each with its place in every version's own
+        timeline, so the coordinator writes Jellyfin and TubeArchivist without asking again per version."""
+        rows = self.db.q("SELECT post_id, updated_at FROM progress WHERE updated_at >= ? ORDER BY updated_at, post_id "
+                         "LIMIT ?", (since, limit + 1))
+        more = len(rows) > limit
+        rows = rows[:limit]
+        out, seen = [], set()
+        for r in rows:
+            post = self.db.post(r["post_id"])
+            if not post:
+                continue
+            primary, members, video, audio = self._item(post)
+            if primary["id"] in seen:
+                continue
+            seen.add(primary["id"])
+            found = self.read(primary["id"], primary, members, video, audio)
+            if not found:
+                continue
+            versions = []
+            for m in members:
+                version = Serializer.version_of(m)
+                if version is None:
+                    continue
+                at = self.read(m["id"], primary, members, video, audio)
+                if at:
+                    versions.append({"post_id": m["id"], "version": version, "position": at["position"],
+                                     "duration": at["duration"], "handed_over": bool(m.get("handover")
+                                                                                     and m["handover"].get("status") == "done"
+                                                                                     and version == "video")})
+            out.append({"item_id": primary["id"], **found, "versions": versions})
+        return {"items": out, "more": more, "next_since": rows[-1]["updated_at"] if rows else since}
+
     def of_item(self, primary: dict, members: list[dict], video: dict | None, audio: dict | None) -> dict | None:
         """The item's progress in its main post's timeline (contract v0.10), or None when it was never played."""
         return self.read(primary["id"], primary, members, video, audio)

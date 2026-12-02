@@ -217,7 +217,7 @@ If pulling the image fails with "denied", make the package public. On GitHub, go
 
 ## API
 
-The API is described in [`docs/api.md`](docs/api.md). Every request needs the header `Authorization: Token <API token>`, or `?token=<API token>` in the address. Since 0.15.0 Settings can also make a second token for the media coordinator (a service that keeps the apps, Jellyfin and TubeArchivist in step), which can be made new or taken back without changing the apps' token. Since 0.16.0 the archiver also has a live stream of its events (`GET /api/stream`), for the coordinator and the apps.
+The API is described in [`docs/api.md`](docs/api.md). Every request needs the header `Authorization: Token <API token>`, or `?token=<API token>` in the address. Since 0.15.0 Settings can also make a second token for the media coordinator (a service that keeps the apps, Jellyfin and TubeArchivist in step), which can be made new or taken back without changing the apps' token. Since 0.16.0 the archiver also has a live stream of its events (`GET /api/stream`), for the coordinator and the apps. Since 0.17.0 `GET /api/progress?since=` gives what was played since a time.
 
 ## Development
 

@@ -791,6 +791,18 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
                              "document": files_url(out["document"]) if out["document"] else None,
                              "lines": out["lines"]}, headers={"Cache-Control": "no-store"})
 
+    @app.get("/api/progress", dependencies=[Depends(api_auth)])
+    def api_progress_since(since: str, limit: int = 200):
+        """Every episode whose progress was saved at or after `since` (v0.35), for catching up after a dropped
+        stream: oldest save first, up to `limit` (500 at most); `more` and `next_since` page on."""
+        try:
+            at = progress.when(since)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        if not at:
+            raise HTTPException(400, "give since")
+        return progress.changed_since(at, max(1, min(int(limit), 500)))
+
     @app.get("/api/progress/{post_id}", dependencies=[Depends(api_auth)])
     def api_progress(post_id: int):
         """Where you are in the episode, in the timeline of this post's video or audio (contract v0.9)."""
