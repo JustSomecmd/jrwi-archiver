@@ -955,11 +955,80 @@ def test_for_the_coordinator(app, client):
     assert client.get("/api/stats").status_code == 200
 
 
+def test_stream_for_the_coordinator(app, client):
+    """Contract v0.34, the archiver's part of the coordinator's phase 1: files changed in Jellyfin's folder as one
+    event, and the stream of events, progress saves and status."""
+    import threading
+    from jrwi import live
+    db = app.state.db
+    # What changed in Jellyfin's folder, gathered and recorded as one event; a file made and deleted again is left
+    # out, and one moved away and back is changed
+    live.file_changed("Riptide/Season 01/a.mp4", "created")
+    live.file_changed("Riptide/Season 01/a.mp4", "modified")
+    live.file_changed("Riptide/Season 01/b.mp4", "created")
+    live.file_changed("Riptide/Season 01/b.mp4", "deleted")
+    live.file_changed("Riptide/Season 01/c.mp4", "deleted")
+    live.file_changed("Riptide/Season 01/c.mp4", "created")
+    event_id = live.flush_files(db)
+    assert live.flush_files(db) is None   # nothing more
+    e = next(x for x in client.get(f"/api/events?after={event_id - 1}").json() if x["id"] == event_id)
+    assert e["type"] == "files_changed" and e["data"] == {
+        "all": False, "count": 2, "paths": [{"path": "Riptide/Season 01/a.mp4", "change": "created"},
+                                            {"path": "Riptide/Season 01/c.mp4", "change": "modified"}]}, e
+    # The stream: what came after Last-Event-ID first, with ids, then progress saves as they're made
+    db.event("check_failed", "streamed")
+
+    def save_later():
+        time.sleep(0.8)
+        client.put("/api/progress/298", json={"position": 7, "device": "Pixel", "player": "p-9"})
+    saver = threading.Thread(target=save_later)
+    saver.start()
+    headers = {"Authorization": f"Token {db.setting('api_token')}", "Last-Event-ID": str(event_id - 1)}
+    with TestClient(app).stream("GET", "/api/stream?seconds=2", headers=headers) as r:
+        assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
+        text = "".join(r.iter_text())
+    saver.join()
+    blocks = [b for b in text.split("\n\n") if b.strip()]
+    assert blocks[0] == "retry: 3000" and blocks[1].startswith("event: ready\ndata: ")
+    assert f"id: {event_id}\nevent: files_changed\n" in text
+    streamed = next(b for b in blocks if '"streamed"' in b)
+    assert streamed.startswith("id: ") and "event: check_failed" in streamed
+    prog = next(b for b in blocks if b.startswith("event: progress"))
+    data = json.loads(prog.split("data: ", 1)[1])
+    assert data["item_id"] == 300 and data["device"] == "Pixel" and data["player"] == "p-9" and "id:" not in prog
+    # Only with the token, and not more streams than it can hold
+    assert TestClient(app).get("/api/stream").status_code == 401
+    for _ in range(live.MAX_STREAMS):
+        assert live.open_stream()
+    try:
+        assert client.get("/api/stream").status_code == 503
+    finally:
+        for _ in range(live.MAX_STREAMS):
+            live.close_stream()
+    # job_waiting: the first time only notes what waits, then announces what comes to wait, or is free again
+    tx = app.state.scheduler.transcripts
+    saved = (db.setting("jobs_todo"), db.setting("jobs_announced"))
+    try:
+        db.set_setting("jobs_todo", [300])
+        db.set_setting("jobs_announced", None)
+        assert tx.announce_waiting() == 0
+        db.set_setting("jobs_todo", [300, 288])
+        mark = max(e["id"] for e in client.get("/api/events").json())
+        assert tx.announce_waiting() == 1 and tx.announce_waiting() == 0
+        waiting = [e for e in client.get(f"/api/events?after={mark}").json() if e["type"] == "job_waiting"]
+        assert [e["data"]["item_id"] for e in waiting] == [288]
+    finally:
+        db.set_setting("jobs_todo", saved[0])
+        db.set_setting("jobs_announced", saved[1])
+    assert {"stream", "ta_seen", "job_events", "transcript_events", "files_changed"} <= \
+        set(client.get("/api/ping").json()["features"])
+
+
 def test_api_for_the_apps(app, client):
     """Contract v0.17: tags, the feed, Continue watching, Stop, the archive's stats, and the ping saying it has them."""
     from jrwi import CONTRACT, FEATURES
     ping = TestClient(app).get("/api/ping").json()   # needs no token
-    assert ping["contract"] == CONTRACT == "0.33" and set(ping["features"]) == set(FEATURES)
+    assert ping["contract"] == CONTRACT == "0.34" and set(ping["features"]) == set(FEATURES)
     assert {"post_progress", "tags", "continue", "stop", "feed", "stats"} <= set(ping["features"])
 
     # Tags: listed with counts, picked by name whatever the capitals, and found by q
@@ -1437,6 +1506,11 @@ def test_video_handed_over_to_tubearchivist(app, client):
     assert abs(at["position"] - 8.0) < 0.15, at
     assert client.get("/api/video/297").status_code == 404
     assert any(e["type"] == "video_handed_over" and e["post_id"] == 297 for e in client.get("/api/events").json())
+    # The deleted file, for the media coordinator to tell Jellyfin (v0.34)
+    gone = old_file.relative_to(Path(os.environ["JRWI_MEDIA"])).as_posix()
+    changed = [p for e in client.get("/api/events").json() if e["type"] == "files_changed"
+               for p in e["data"]["paths"]]
+    assert {"path": gone, "change": "deleted"} in changed, changed
     assert "watch the YouTube version" in web.get("/items/297").text
     # The transcript heard from the deleted video is moved by the gap measured at the hand-over, until the episode is
     # heard again from the YouTube video
@@ -1450,6 +1524,19 @@ def test_video_handed_over_to_tubearchivist(app, client):
     assert h["status"] == "differs" and keeper_file.is_file()
     page = web.get("/admin/items/287").text
     assert "Delete it anyway" in page and "Keep the archived video" in page
+    # Told by the media coordinator that TubeArchivist's copy changed (v0.34): looked at now, not at the next check
+    before = db.post(287)["handover"]["checked_at"]
+    assert client.post("/api/tubearchivist/seen", json={"youtube_ids": ["not an id"]}).status_code == 400
+    assert client.post("/api/tubearchivist/seen", json={}).status_code == 400
+    r = client.post("/api/tubearchivist/seen", json={"videos": [{"youtube_id": "KEEPERytBB", "change": "changed"},
+                                                                {"youtube_id": "SOMEONEELSE"}]})
+    assert r.status_code == 202 and r.json()["queued"] == 2
+    assert app.state.scheduler.seen_pending == {"KEEPERytBB": "changed", "SOMEONEELSE": "new"}
+    time.sleep(1.1)
+    app.state.scheduler._look_at_seen()
+    assert not app.state.scheduler.seen_pending
+    h = db.post(287)["handover"]
+    assert h["status"] == "differs" and h["checked_at"] > before and keeper_file.is_file()
     # YouTube-only episodes with audio are lined up against TubeArchivist's copy (3 s intro, audio 2 s in)
     sync = client.get("/api/items/289").json()["sync"]
     assert sync["checked"] and abs(sync["offset"] - (-5.0)) < 0.1, sync
@@ -1742,6 +1829,7 @@ def pc_program_hears_and_sends(app, client, web, tmp_path):
     assert got.status_code == 200 and got.content == program.read_bytes() and got.headers["x-program-version"] == "1.4"
     assert TestClient(app).get("/api/transcripts/program").status_code == 401   # only with the token
     # Claims (v0.28): another computer skips an episode claimed by one, the claim renews, and lets go
+    mark = max([e["id"] for e in client.get("/api/events").json()] or [0])
     c = client.post("/api/transcripts/jobs/298/claim", json={"by": "LAPTOP", "minutes": 5}).json()
     assert c["item_id"] == 300 and c["by"] == "LAPTOP" and c["claim"] and c["until"]
     other = client.post("/api/transcripts/jobs/300/claim", json={"by": "DESKTOP"})
@@ -1759,6 +1847,10 @@ def pc_program_hears_and_sends(app, client, web, tmp_path):
     assert client.delete("/api/transcripts/jobs/300/claim?claim=someone-else").json()["released"] is False
     assert client.delete(f"/api/transcripts/jobs/300/claim?claim={c['claim']}").json()["released"] is True
     assert client.get("/api/transcripts/jobs/300").json()["claimed"] is None
+    # Job events (v0.34): claimed once (not again when renewed), and let go of
+    jobs = [e for e in client.get(f"/api/events?after={mark}").json() if e["type"].startswith("job_")]
+    assert [(e["type"], e["data"]["item_id"], e["data"]["by"]) for e in jobs] == \
+        [("job_claimed", 300, "LAPTOP"), ("job_released", 300, "LAPTOP")], jobs
     tx.hearing = 300   # while the server hears it itself, nobody else can claim it
     try:
         r = client.post("/api/transcripts/jobs/300/claim", json={"by": "LAPTOP"})
@@ -1796,6 +1888,9 @@ def pc_program_hears_and_sends(app, client, web, tmp_path):
         assert medium["compare_in_use"]["both"] >= 1
         row = db.one("SELECT * FROM transcripts WHERE item_id=300")
         assert row["aligned"] and row["timing"]["model"] == "medium.en" and row["timing"]["used"]
+        told = [(e["type"], e["data"].get("why") or e["data"].get("source"))
+                for e in client.get(f"/api/events?after={mark}").json() if e["post_id"] == 300]
+        assert ("job_timed", "pc") in told and ("transcript_changed", "timed") in told, told
         assert not list((work / "jrwi_hear_cache").glob("*.m4a"))   # the sound is deleted once sent
         page = web.get("/admin/items/300").text
         assert "Compared with small.en" in page and ">PC<" in page and "in use" in page

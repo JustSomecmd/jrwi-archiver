@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from .. import live
 from ..db import Db, now
 from .serialize import Serializer
 
@@ -165,7 +166,11 @@ class Progress:
                 "duration": body.get("duration"), "finished": bool(finished),
                 "timeline": timeline, "updated_at": made or now(),
                 "device": device, "player": player})
-        return self.get(post)
+        out = self.get(post)
+        # On the stream (v0.34), for the media coordinator to copy to Jellyfin and TubeArchivist: which item, and the
+        # place in the timeline of the post it was saved to; each version's own place is GET /api/progress/{postId}
+        live.publish("progress", {"item_id": primary["id"], **out})
+        return out
 
     @staticmethod
     def label(value) -> str | None:

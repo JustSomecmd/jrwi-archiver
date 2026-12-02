@@ -37,7 +37,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from . import organize
+from . import live, organize
 from .config import Paths
 from .db import Db, now
 from .site.download import glob_escape
@@ -233,11 +233,14 @@ def remember(db: Db, post_id: int, old: dict | None, **fields) -> dict:
     return h
 
 
-def run(db: Db, paths: Paths, settings: dict, status=None, stop_event=None) -> dict:
-    """Look at every item with both an archived video and a YouTube version. Returns counts by outcome."""
+def run(db: Db, paths: Paths, settings: dict, status=None, stop_event=None, only: set[str] | None = None) -> dict:
+    """Look at every item with both an archived video and a YouTube version (with only, those whose YouTube video is
+    one of these, as TubeArchivist told the media coordinator it has them, v0.34). Returns counts by outcome."""
     ta = TubeArchivist.from_settings(settings)
     counts: dict[str, int] = {}
     found = candidates(db, paths)
+    if only is not None:
+        found = [c for c in found if c["youtube_id"] in only]
     if found and status:
         status.begin("tubearchivist", total=len(found))
     measured = 0
@@ -362,6 +365,10 @@ def hand_over(db: Db, paths: Paths, ta: TubeArchivist, c: dict, video: dict, our
             if side.is_file():
                 freed += side.stat().st_size
                 side.unlink()
+        try:
+            live.file_changed(file.resolve().relative_to(paths.media.resolve()).as_posix(), "deleted")
+        except ValueError:
+            pass
         media = {k: val for k, val in (post["media"] or {}).items() if k != "video"}
         remember(db, post["id"], post.get("handover"), status="done", at=now(), shift=round(shift, 2),
                  shift_checked=checked, freed=freed, force=None, **base)

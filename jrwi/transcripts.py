@@ -581,6 +581,34 @@ class Transcripts:
         self._claim_lock = threading.Lock()
         self.hearing: int | None = None   # the item the server's own timing is hearing now, if any
 
+    # telling the coordinator and the apps (contract v0.34)
+    def tell(self, type_: str, item_id: int, data: dict, message: str = "") -> None:
+        """Record a transcript or job event for GET /api/events and the stream."""
+        post = self.db.post(item_id) or {}
+        self.db.event(type_, message, item_id, post.get("title") or "", {"item_id": item_id, **data})
+
+    def todo_done(self, item_id: int) -> None:
+        todo = [i for i in (self.db.setting("jobs_todo") or []) if i != item_id]
+        self.db.set_setting("jobs_todo", todo)
+
+    def announce_waiting(self) -> int:
+        """job_waiting for every episode that has come to wait to be heard, and is free (no one has claimed it),
+        since the last time: newly read, its sound changed, or a claim let go or run out. The first time, it only
+        notes what waits, so an update doesn't announce every episode. Returns how many were announced."""
+        todo = self.db.setting("jobs_todo")
+        if todo is None:
+            return 0
+        claimed = set(self.claims())
+        free = [i for i in todo if i not in claimed]
+        announced = self.db.setting("jobs_announced")
+        self.db.set_setting("jobs_announced", free)
+        if announced is None:
+            return 0
+        new = [i for i in free if i not in set(announced)]
+        for i in new:
+            self.tell("job_waiting", i, {}, "Waiting to be heard")
+        return len(new)
+
     # files
     def lines_file(self, item_id: int) -> Path:
         return self.dir / f"{item_id}.json.gz"
@@ -873,6 +901,8 @@ class Transcripts:
             sound, result, aligned, timing = again
             self._store(primary, {"document": doc}, lines, sound, result, aligned, timing)
             self.record(primary, timing)
+        self.tell("transcript_changed", primary["id"], {"why": "read", "lines": len(lines),
+                                                        "aligned": bool(again and again[2])}, "Transcript read")
         return {"lines": len(lines), "matched_again": bool(again)}
 
     def _match_again(self, primary: dict, members: list[dict], lines: list, before: dict, should_yield):
@@ -1112,16 +1142,22 @@ class Transcripts:
             since = row["at"] if row and row["claim"] == cid else _now()   # a renewal keeps when it began
             self.db.upsert("transcript_claims", "item_id", {"item_id": item_id, "claim": cid, "by": by,
                                                             "until": until, "at": since})
-            return {"item_id": item_id, "claim": cid, "by": by, "until": until}
+        if not (row and row["claim"] == cid and row["until"] > _now()):
+            self.tell("job_claimed", item_id, {"by": by, "until": until}, f"Being heard by {by}")
+            self.announce_waiting()
+        return {"item_id": item_id, "claim": cid, "by": by, "until": until}
 
     def release(self, item_id: int, claim_id: str | None = None) -> bool:
         """Let go of a claim: the one given, or with None any claim on the episode (its words came in)."""
         where, args = (("item_id=?", (item_id,)) if claim_id is None else
                        ("item_id=? AND claim=?", (item_id, claim_id)))
         with self._claim_lock:
-            found = self.db.one(f"SELECT 1 FROM transcript_claims WHERE {where}", args)
+            found = self.db.one(f"SELECT by FROM transcript_claims WHERE {where}", args)
             if found:
                 self.db.x(f"DELETE FROM transcript_claims WHERE {where}", args)
+        if found and claim_id is not None:
+            self.tell("job_released", item_id, {"by": found["by"]}, f"{found['by']} let go of it")
+            self.announce_waiting()
         return bool(found)
 
     def _start_hearing(self, item_id: int, respect_claims: bool) -> bool:
@@ -1229,6 +1265,13 @@ class Transcripts:
             self.record(primary, x["timing"])
         self.drop_sound(sound)
         self.release(item_id)   # heard: whoever claimed it is done with it (v0.28)
+        self.todo_done(item_id)
+        self.tell("job_timed", item_id, {"model": best["timing"]["model"] if replaced else before["model"],
+                                         "source": "pc" if replaced else before["source"], "replaced": replaced},
+                  "Heard on another computer")
+        if replaced:
+            self.tell("transcript_changed", item_id, {"why": "timed", "aligned": best["aligned"]}, "Transcript timed")
+        self.announce_waiting()
         return {"item_id": item_id, "used": best["timing"]["model"] if replaced else (before["model"] or "?"),
                 "replaced": replaced, "before": before,
                 "tries": [{k: x["timing"].get(k) for k in ("model", "device", "found", "placed", "unplaced", "took",
@@ -1309,10 +1352,13 @@ class Transcripts:
                     raise
                 except Exception as e:
                     log.warning("reading the transcript of %s failed: %s", primary["id"], e)
+        todo = self.to_time(found)
+        self.db.set_setting("jobs_todo", [p["id"] for p, _, _ in todo])
+        self.announce_waiting()
         if one is not None:
             work = [x for x in found if x[0]["id"] == one]
         else:
-            work = self.to_time(found) if timing_on else []
+            work = todo if timing_on else []
         if work:
             self.status.begin("transcripts", total=len(work), phase="Timing transcripts")
             for i, (primary, members, doc) in enumerate(work):
@@ -1333,8 +1379,10 @@ class Transcripts:
                 if not self._start_hearing(primary["id"], respect_claims=one is None):
                     log.info("transcripts: %s is being heard on another computer; skipped", primary["id"])
                     continue
+                self.tell("job_claimed", primary["id"], {"by": "server", "until": None}, "Being heard by the server")
+                timed = None
                 try:
-                    self.time(primary, members, should_yield, progress)
+                    timed = self.time(primary, members, should_yield, progress)
                     done["timed"] += 1
                     self.db.set_setting("transcripts_problem", "")
                 except (Yielded, ModelProblem):
@@ -1349,6 +1397,15 @@ class Transcripts:
                         "timing": {"error": str(e)[:300], "at": _now()}, "updated_at": _now()})
                 finally:
                     self.hearing = None
+                    if timed is not None:
+                        self.todo_done(primary["id"])
+                        self.tell("job_timed", primary["id"], {"model": timed.get("model"), "source": "server",
+                                                               "replaced": True}, "Heard by the server")
+                        self.tell("transcript_changed", primary["id"],
+                                  {"why": "timed", "aligned": not timed.get("error")}, "Transcript timed")
+                    else:
+                        self.tell("job_released", primary["id"], {"by": "server"}, "The server stopped hearing it")
+                    self.announce_waiting()
         return done
 
     # for the API
@@ -1359,10 +1416,13 @@ class Transcripts:
 
     def set_shift(self, item_id: int, seconds: float) -> float:
         seconds = round(max(-SHIFT_MAX, min(SHIFT_MAX, float(seconds))), 2)
+        before = self.shift(item_id)
         if seconds == 0:
             self.db.x("DELETE FROM transcript_shift WHERE item_id=?", (item_id,))
         else:
             self.db.upsert("transcript_shift", "item_id", {"item_id": item_id, "seconds": seconds, "at": _now()})
+        if seconds != before:
+            self.tell("transcript_changed", item_id, {"why": "shift", "shift": seconds}, "Transcript moved")
         return seconds
 
     def lines_for(self, item_id: int, timeline: str | None, offset: float, plus: float = 0.0) -> dict | None:

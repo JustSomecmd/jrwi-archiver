@@ -115,7 +115,7 @@ CREATE TABLE IF NOT EXISTS runs (
 
 JSON_FIELDS = {"tag_ids", "links", "images", "attachments", "documents", "embeds", "media", "files",
                "problems", "skipped", "aliases", "author_badges", "sync", "tabs", "art_options", "places", "seasons",
-               "handover", "feed_fields", "timing"}
+               "handover", "feed_fields", "timing", "data"}
 
 
 def now() -> str:
@@ -146,6 +146,7 @@ class Db:
                             "seasons": "TEXT DEFAULT '[]'"},
                   "progress": {"timeline": "TEXT", "device": "TEXT", "player": "TEXT"},
                   "youtube_videos": {"channel_id": "TEXT"},
+                  "events": {"data": "TEXT"},
                   "comments": {"pinned": "INTEGER DEFAULT 0", "link": "TEXT", "author_badges": "TEXT DEFAULT '[]'", "author_color": "TEXT",
                                "author_id": "TEXT"}}
         for table, cols in wanted.items():
@@ -276,6 +277,12 @@ class Db:
     def post(self, post_id: int) -> dict | None:
         return self.one("SELECT * FROM posts WHERE id=?", (post_id,))
 
-    def event(self, type_: str, message: str = "", post_id: int | None = None, title: str | None = None) -> None:
-        self.x("INSERT INTO events (type, at, post_id, title, message) VALUES (?, ?, ?, ?, ?)",
-               (type_, now(), post_id, title, message))
+    def event(self, type_: str, message: str = "", post_id: int | None = None, title: str | None = None,
+              data: dict | None = None) -> int:
+        """Record an event (GET /api/events, and the stream since v0.34). data: what the event carries beyond its
+        post and message, such as the paths of files_changed."""
+        event_id = self.x("INSERT INTO events (type, at, post_id, title, message, data) VALUES (?, ?, ?, ?, ?, ?)",
+                          (type_, now(), post_id, title, message, json.dumps(data) if data is not None else None))
+        from . import live
+        live.events_changed()
+        return event_id

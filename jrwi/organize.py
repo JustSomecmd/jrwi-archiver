@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 from xml.sax.saxutils import escape
 
+from . import live
 from .config import Paths
 from .db import Db
 from .site.download import glob_escape, to_jpeg, to_poster
@@ -770,6 +771,8 @@ def place_video(db: Db, paths: Paths, post: dict, file: Path) -> Path:
         if dest.exists():
             dest.unlink()
         shutil.move(str(file), str(dest))
+        _note(paths, file, "deleted")
+        _note(paths, dest, "created")
         old_dir = file.parent
         for sidecar in old_dir.glob(glob_escape(file.stem) + "*"):
             if sidecar.suffix in (".nfo", ".jpg", ".webp", ".png") and sidecar.name.startswith(file.stem):
@@ -778,6 +781,14 @@ def place_video(db: Db, paths: Paths, post: dict, file: Path) -> Path:
     write_episode_nfo(db, paths, post, dest, season, number)
     write_show_nfo(db, paths, post["show_id"], dest.parent.parent)
     return dest
+
+
+def _note(paths: Paths, file: Path, change: str) -> None:
+    """Tell the media coordinator, through a files_changed event, that a file in Jellyfin's folder changed."""
+    try:
+        live.file_changed(file.resolve().relative_to(paths.media.resolve()).as_posix(), change)
+    except ValueError:
+        pass   # outside Jellyfin's folder
 
 
 def _prune_empty(folder: Path, root: Path) -> None:
@@ -811,6 +822,7 @@ def write_episode_nfo(db: Db, paths: Paths, post: dict, video: Path, season: int
     nfo = video.with_suffix(".nfo")
     if not nfo.exists() or nfo.read_text(encoding="utf-8") != xml:
         nfo.write_text(xml, encoding="utf-8")
+        _note(paths, video, "modified")   # Jellyfin reads an episode's .nfo with its video
     thumb_rel = post.get("thumbnail")
     if thumb_rel:
         src = paths.archive / thumb_rel
@@ -835,6 +847,7 @@ def write_show_nfo(db: Db, paths: Paths, show_id: str | None, folder: Path) -> N
     )
     if not nfo.exists() or nfo.read_text(encoding="utf-8") != xml:
         nfo.write_text(xml, encoding="utf-8")
+        _note(paths, folder, "modified")   # the show's folder: Jellyfin reads tvshow.nfo with it
     # Season names, such as UPP's "Diseased Residents", for the season folders Jellyfin shows
     for s in show.get("seasons") or []:
         season_dir = folder / f"Season {int(s['season']):02d}"
@@ -869,6 +882,7 @@ def write_show_nfo(db: Db, paths: Paths, show_id: str | None, folder: Path) -> N
             changed = True
     if changed:
         record.write_text(json.dumps(made), encoding="utf-8")
+        _note(paths, folder, "modified")   # new show art
 
 
 def reorganize(db: Db, paths: Paths) -> int:
@@ -885,6 +899,7 @@ def reorganize(db: Db, paths: Paths) -> int:
             media["video"] = {**media["video"], "path": dest.relative_to(paths.media).as_posix()}
             db.update("posts", "id", post["id"], {"media": media})
             moved += 1
+    live.flush_files(db)
     return moved
 
 
@@ -903,3 +918,4 @@ def refresh_jellyfin(db: Db, paths: Paths) -> None:
         folders[post["show_id"] or "other"] = video.parent.parent
     for show_id, folder in folders.items():
         write_show_nfo(db, paths, show_id, folder)
+    live.flush_files(db)

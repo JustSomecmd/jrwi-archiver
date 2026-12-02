@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import hashlib
 import hmac
@@ -25,7 +26,8 @@ from urllib.parse import quote, unquote, urlparse
 from xml.sax.saxutils import escape
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response,
+                               StreamingResponse)
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.background import BackgroundTask
@@ -36,7 +38,7 @@ from .. import CONTRACT, FEATURES, NAME, VERSION
 from ..config import SITE_BASE, Paths, new_token
 from ..crawler import Archiver
 from .. import files as files_mod
-from .. import debug, handover, podcast
+from .. import debug, handover, live, podcast
 from .. import transcripts as transcripts_mod
 from .. import updates as updates_mod
 from ..db import Db, now
@@ -48,6 +50,8 @@ from ..scheduler import Scheduler
 from .guard import Guard, LoginThrottle, safe_link, safe_next
 from .progress import Progress
 from .serialize import Serializer, clean_html, files_url, iso, safe_join, tab_name
+
+YOUTUBE_ID = re.compile(r"[A-Za-z0-9_-]{6,32}")   # YouTube's are 11; tests use others
 
 log = logging.getLogger("jrwi.web")
 HERE = Path(__file__).parent
@@ -815,8 +819,109 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
             if not since:
                 since = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(timespec="seconds")
             rows = db.q("SELECT * FROM events WHERE at > ? ORDER BY id", (since,))
-        return [{"id": r["id"], "type": r["type"], "at": r["at"], "post_id": r["post_id"], "title": r["title"],
-                 "message": r["message"]} for r in rows]
+        return [event_out(r) for r in rows]
+
+    def event_out(r: dict) -> dict:
+        out = {"id": r["id"], "type": r["type"], "at": r["at"], "post_id": r["post_id"], "title": r["title"],
+               "message": r["message"]}
+        if r.get("data") is not None:
+            out["data"] = r["data"]   # v0.34: what the event carries beyond its post, such as files_changed's paths
+        return out
+
+    @app.get("/api/stream", dependencies=[Depends(api_auth)])
+    async def api_stream(request: Request, seconds: int = 600):
+        """Server-sent events (v0.34): the events as they're recorded, each with its id, then progress saves and the
+        status of checks and background work as they come, without one. Ends after `seconds` (at most 10 minutes),
+        for the client to reconnect with Last-Event-ID."""
+        if not live.open_stream():
+            return JSONResponse({"error": "too many streams are open; ask GET /api/events instead"}, status_code=503)
+        seconds = max(1, min(int(seconds), 600))
+        resume = request.headers.get("last-event-id", "").strip()
+
+        def newest() -> int:
+            row = db.one("SELECT MAX(id) AS m FROM events")
+            return int((row or {}).get("m") or 0)
+
+        def frame(event: str, data, event_id: int | None = None) -> str:
+            head = f"id: {event_id}\n" if event_id is not None else ""
+            return f"{head}event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+        def status_now() -> tuple[tuple, dict]:
+            st = status_obj()
+            key = tuple(json.dumps(st.get(k), sort_keys=True, default=str)
+                        for k in ("running", "step", "phase", "detail", "progress", "background", "last_result"))
+            return key, st
+
+        async def gen():
+            try:
+                last = await asyncio.to_thread(newest)
+                after = int(resume) if resume.isdigit() else last
+                yield "retry: 3000\n\n"
+                yield frame("ready", {"last_id": last})
+                seq, gen_seen = live.last_seq(), -1
+                key, _ = await asyncio.to_thread(status_now)
+                status_at = sent_at = time.monotonic()
+                ends = time.monotonic() + seconds
+                while time.monotonic() < ends:
+                    if await request.is_disconnected():
+                        break
+                    out = []
+                    g = live.events_gen()
+                    if g != gen_seen:
+                        rows = await asyncio.to_thread(
+                            db.q, "SELECT * FROM events WHERE id > ? ORDER BY id LIMIT 200", (after,))
+                        for r in rows:
+                            out.append(frame(r["type"], event_out(r), r["id"]))
+                            after = r["id"]
+                        if len(rows) < 200:
+                            gen_seen = g
+                    for sq, type_, data in live.messages_after(seq):
+                        out.append(frame(type_, data))
+                        seq = sq
+                    if time.monotonic() - status_at >= 2:
+                        status_at = time.monotonic()
+                        new_key, st = await asyncio.to_thread(status_now)
+                        if new_key != key:
+                            key = new_key
+                            out.append(frame("status", st))
+                    if out:
+                        sent_at = time.monotonic()
+                        for chunk in out:
+                            yield chunk
+                    elif time.monotonic() - sent_at >= 15:
+                        sent_at = time.monotonic()
+                        yield ": keep-alive\n\n"
+                    await asyncio.sleep(0.5)
+            finally:
+                live.close_stream()
+
+        return StreamingResponse(gen(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+    @app.post("/api/tubearchivist/seen", dependencies=[Depends(api_auth)])
+    async def api_ta_seen(request: Request):
+        """TubeArchivist has these videos, new or changed (v0.34), as the media coordinator sees them: the archiver
+        looks at the ones that are the site's, or on the shows' channels, now rather than at its next check."""
+        try:
+            body = await request.json()
+        except ValueError:
+            raise HTTPException(400, "the body isn't JSON")
+        if not isinstance(body, dict):
+            raise HTTPException(400, "the body isn't an object")
+        videos: dict[str, str] = {}
+        for yid in body.get("youtube_ids") or []:
+            videos[str(yid)] = "new"
+        for v in body.get("videos") or []:
+            if isinstance(v, dict) and v.get("youtube_id"):
+                videos[str(v["youtube_id"])] = "changed" if v.get("change") == "changed" else "new"
+        if not videos:
+            raise HTTPException(400, "give youtube_ids or videos")
+        if len(videos) > 200:
+            raise HTTPException(400, "at most 200 videos at a time")
+        if any(not YOUTUBE_ID.fullmatch(y) for y in videos):
+            raise HTTPException(400, "a YouTube ID isn't one")
+        scheduler.seen(videos)
+        return JSONResponse({"queued": len(videos), "check_running": scheduler.running}, status_code=202)
 
     @app.get("/api/problems", dependencies=[Depends(api_auth)])
     def api_problems():

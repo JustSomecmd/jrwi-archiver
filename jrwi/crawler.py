@@ -17,7 +17,7 @@ from urllib.parse import urlencode, urljoin, urlparse
 
 import requests
 
-from . import handover, organize
+from . import handover, live, organize
 from .config import DRIVE_DOWNLOAD, DRIVE_FOLDER_VIEW, GDOCS_BASE, MUX_BASE, SITE_BASE, Paths
 from .db import Db, now
 from .site import parse as P
@@ -196,6 +196,7 @@ class Archiver:
             result, message = "error", f"{type(e).__name__}: {e}"
         finally:
             self.status.set(running=False, step="idle", phase="idle", detail="", done=0, total=0, current=None, unit=None)
+            live.flush_files(self.db)   # one files_changed event for what the check changed in Jellyfin's folder
         try:
             self.db.set_setting("archive_bytes", folder_size(self.paths.archive) + folder_size(self.paths.media))
         except OSError:
@@ -208,6 +209,51 @@ class Archiver:
             self.db.event("check_failed", message or "")
         self.notify(result, message)
         return {"result": result, "message": message, "new_items": len(self.new_titles), "archived": archived}
+
+    def look_at(self, videos: dict[str, str]) -> dict:
+        """TubeArchivist has these videos, new or changed, as the media coordinator saw (v0.34): the ones that are
+        the site's YouTube versions, or new uploads on the shows' channels, are looked at now rather than at the next
+        check. Their size and length are asked again, an upload on a show's channel is matched to the archived
+        episode it may be, and those episodes are handed over as at a check. Others are left alone."""
+        ta = TubeArchivist.from_settings(self.s)
+        if not ta.configured:
+            return {"looked_at": 0, "note": "TubeArchivist isn't connected"}
+        embedded = {e.get("youtube_id") for p in self.db.q("SELECT embeds FROM posts WHERE embeds LIKE '%youtube%'")
+                    for e in p["embeds"] or [] if e.get("kind") == "youtube"}
+        channels = set(handover.show_channels(self.db))
+        looked = listed = 0
+        for yid in videos:
+            try:
+                video = ta.video(yid)
+            except TaError as e:
+                log.warning("TubeArchivist: %s", e)
+                break
+            if video is None:
+                continue
+            channel = TubeArchivist.channel_of(video)
+            size = video.get("media_size")
+            size = size if isinstance(size, int) else None
+            if yid in embedded:
+                self.db.x("INSERT INTO youtube_videos (youtube_id, duration, size, checked_at, channel_id) "
+                          "VALUES (?, ?, ?, ?, ?) ON CONFLICT(youtube_id) DO UPDATE SET duration=excluded.duration, "
+                          "size=excluded.size, checked_at=excluded.checked_at, channel_id=excluded.channel_id",
+                          (yid, TubeArchivist.duration(video), size, now(), channel))
+                looked += 1
+            elif channel in channels:
+                self.db.x("INSERT INTO ta_videos (youtube_id, channel_id, title, published, duration, size, seen_at) "
+                          "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(youtube_id) DO UPDATE SET title=excluded.title, "
+                          "duration=excluded.duration, size=excluded.size, seen_at=excluded.seen_at",
+                          (yid, channel, video.get("title") or "", video.get("published"),
+                           TubeArchivist.duration(video), size, now()))
+                listed += 1
+        found = {}
+        if listed:
+            found = handover.find_in_ta(self.db, self.paths, self.s, None, self.stop_event)
+        counts = {}
+        if looked or found.get("found"):
+            counts = handover.run(self.db, self.paths, self.s, None, self.stop_event, only=set(videos))
+        live.flush_files(self.db)
+        return {"looked_at": looked, "on_show_channels": listed, "found": found.get("found", 0), "handover": counts}
 
     def notify(self, result: str, message: str | None) -> None:
         url = (self.s.get("notify_url") or "").strip()
@@ -1079,6 +1125,7 @@ class Archiver:
             return self.reparse()
         finally:
             self.status.set(running=False, step="idle", phase="idle", detail="", done=0, total=0, current=None, unit=None)
+            live.flush_files(self.db)
 
     def reparse(self) -> dict:
         """Re-read everything saved with the current parsers: post pages and feed cards, comment pages, the feed

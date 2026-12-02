@@ -1,4 +1,4 @@
-# JRWI archiver API (contract v0.33)
+# JRWI archiver API (contract v0.34)
 
 This is the same text as the contract part of the integration docs in the user's "Multimedia Server" project, `claude/jrwi-archiver-integration-contract.md`; the index, `claude/jrwi-archiver-integration.md`, lists the other parts. Everything in it is in the service since 0.12.0.
 
@@ -34,7 +34,8 @@ This is the same text as the contract part of the integration docs in the user's
 - **v0.31:** an episode's YouTube version can be one the archiver found in TubeArchivist, for an episode the site hasn't posted on YouTube (asked for by the user on 2026-11-29): the members-only post itself then carries the YouTube embed (in `embeds`, and `?youtube_id=` finds it), so after the hand-over the item's `video.post_id` and the post's `handed_over.post_id` are that post (see Item). Nothing else changes shape. In the service since 0.14.14.
 - **v0.32:** jobs gain `sound_changed`, `true` when the episode is timed but from a sound other than its sound now, which an app would otherwise work out from `timed` with `timed_with` `null` (the Winchivist chat's ask 4d). TubeArchivist's copy of a video is now told by its YouTube video and length as well as its size: TubeArchivist writes tags into a file again when it refreshes the video, with its "Embed metadata" setting on, which changes the file's size and not its sound. So `timed_with`, `found`, `source` and `heard_with` count what was heard from the same YouTube video of the same length (within 2 seconds) before its size changed, and the server doesn't hear it again (reported for all of Wonderlust on 2026-11-30). In the service since 0.14.17.
 - **v0.33:** the archiver's part of the media coordinator's phase 0 (`claude/coordinator-plan.md`). Events gain `id`, and `GET /api/events?after=<id>` gives the events after one, which misses none made in the same second as it (see Events). Progress saves take `device` and `player`, and give them back (see Progress). The YouTube post of an episode whose archived video is kept takes and gives positions in the YouTube video's own timeline, once the gap between the two has been measured, as its transcript does since v0.27. `GET /api/items/{postId}/next` gives the item after an item in its show's tab. `GET /api/stats` gains `shows`, items per show and tab with how many were started and watched. A second API token, for the coordinator, made and taken back on the Settings page. Feature names `event_ids`, `save_device`, `youtube_progress`, `next`, `show_counts` and `coordinator_token`. In the service since 0.15.0.
-- **Compatibility:** apps treat a missing `sync` as an offset of 0, and a missing part `duration` as unknown. A v0.1 server still works, with positions shared at the same timestamp. A missing `season` means season 1. A missing `tabs` means just `tab`; a missing `image` means `banner`, then `poster`. A missing `seasons` means one season; a missing `places` means only `show` with `tabs`. A missing `handed_over` or `removed_from_site` means no. Before 0.9.0 the files endpoints answer `404`; apps then use the item's `images`, `attachments` and `documents`. A missing `step` or `progress.unit` means apps show `phase` and `done` of `total`, as before. A ping without `features` (before 0.9.7) means none of v0.17's endpoints are there, and `tag` would be ignored. A missing `author.id` means it isn't known. A missing `published_at` or `folder` means `null`. A ping without `reparse` or `podcast` (before 0.10.1) means those endpoints aren't there. A ping without `watched` (before 0.11.0) means a save without `finished` counts as `finished: false`, so apps keep their own rule there. A missing `transcript` means no transcript; a missing `background` means nothing runs in the background. A ping without `transcript_claims` (before 0.14.10) means jobs can't be claimed and have no `claimed`; without `transcript_program`, the PC program is only on Admin > Transcripts, behind the web app's password. A missing `shift` means 0. A missing `update` means it isn't known whether a newer version is out. A missing `sound_changed` means `timed` with `timed_with` `null`, as before v0.32. A ping without `event_ids` (before 0.15.0) means events have no `id` and `after` is ignored; without `save_device`, saves have no `device` or `player`; without `youtube_progress`, a kept video's YouTube post takes positions in the archived video's timeline; without `next` or `show_counts`, those aren't there.
+- **v0.34:** the archiver's part of the media coordinator's phase 1. `GET /api/stream`, server-sent events: the archiver's events as they're recorded, each with its `id` (and `Last-Event-ID` to carry on from one), then progress saves and the status of checks and background work as they come (see The stream). `POST /api/tubearchivist/seen`: TubeArchivist has these videos, new or changed, so the archiver looks at them now rather than at its next check (see TubeArchivist's new videos). New event types: `files_changed` (what the archiver changed in Jellyfin's folder, for the coordinator to pass to Jellyfin), `transcript_changed`, and `job_waiting`, `job_claimed`, `job_released` and `job_timed` for computers hearing episodes; events gain `data` (see Event). Feature names `stream`, `ta_seen`, `files_changed`, `transcript_events` and `job_events`. In the service since 0.16.0.
+- **Compatibility:** apps treat a missing `sync` as an offset of 0, and a missing part `duration` as unknown. A v0.1 server still works, with positions shared at the same timestamp. A missing `season` means season 1. A missing `tabs` means just `tab`; a missing `image` means `banner`, then `poster`. A missing `seasons` means one season; a missing `places` means only `show` with `tabs`. A missing `handed_over` or `removed_from_site` means no. Before 0.9.0 the files endpoints answer `404`; apps then use the item's `images`, `attachments` and `documents`. A missing `step` or `progress.unit` means apps show `phase` and `done` of `total`, as before. A ping without `features` (before 0.9.7) means none of v0.17's endpoints are there, and `tag` would be ignored. A missing `author.id` means it isn't known. A missing `published_at` or `folder` means `null`. A ping without `reparse` or `podcast` (before 0.10.1) means those endpoints aren't there. A ping without `watched` (before 0.11.0) means a save without `finished` counts as `finished: false`, so apps keep their own rule there. A missing `transcript` means no transcript; a missing `background` means nothing runs in the background. A ping without `transcript_claims` (before 0.14.10) means jobs can't be claimed and have no `claimed`; without `transcript_program`, the PC program is only on Admin > Transcripts, behind the web app's password. A missing `shift` means 0. A missing `update` means it isn't known whether a newer version is out. A missing `sound_changed` means `timed` with `timed_with` `null`, as before v0.32. A ping without `event_ids` (before 0.15.0) means events have no `id` and `after` is ignored; without `save_device`, saves have no `device` or `player`; without `youtube_progress`, a kept video's YouTube post takes positions in the archived video's timeline; without `next` or `show_counts`, those aren't there. A ping without `stream` (before 0.16.0) means there's no stream, and apps ask `GET /api/events` and `GET /api/status` as before; without `ta_seen`, the archiver learns of TubeArchivist's videos at its checks; without `files_changed`, `transcript_events` or `job_events`, those events aren't made. A missing `data` means the event carries nothing beyond its post and message. Apps ignore event types they don't know.
 
 **General rules**
 - **Auth:** every request needs `Authorization: Token <key>` (or `Bearer <key>`). The token is on the web app's Settings page. Players that can't set headers can add `?token=<key>` to the address instead. Since v0.33 the Settings page can also make a second token, for the media coordinator, which works the same and can be made new or taken back without changing the apps' token.
@@ -48,7 +49,7 @@ This is the same text as the contract part of the integration docs in the user's
 
 | Method and path | What it does |
 |---|---|
-| `GET /api/ping` | `{"name": "jrwi-archiver", "version": "0.15.0", "contract": "0.33", "features": [...]}` (Ping, below). Needs no token. |
+| `GET /api/ping` | `{"name": "jrwi-archiver", "version": "0.16.0", "contract": "0.34", "features": [...]}` (Ping, below). Needs no token. |
 | `GET /api/status` | Archiver state (below) |
 | `POST /api/check` | Starts a check. `?full=true` reads the whole feed. `202` when started, `409` if one is running. |
 | `POST /api/reparse` | (v0.20) Re-reads the saved pages with the current parsers, as the admin page's Re-read saved pages does: `202` with `{"started": true}`, or `409` when a check or a re-read is running. It runs as its own job, with `step` `reparse` in the status, and `POST /api/stop` stops it. |
@@ -87,6 +88,8 @@ This is the same text as the contract part of the integration docs in the user's
 | `GET /api/transcripts/program` | (v0.28) The PC program, `jrwi_hear.py`, as Admin > Transcripts hands it out (The PC program, below) |
 | `GET /api/events?since=<time>` | New items, hand-overs and failures since a time (default: the last 24 hours) |
 | `GET /api/events?after=<id>` | (v0.33) The events after the one with that `id`, oldest first, up to 1,000 at a time (Events, below) |
+| `GET /api/stream` | (v0.34) Server-sent events: events as they're recorded, progress saves and status as they come (The stream, below) |
+| `POST /api/tubearchivist/seen` | (v0.34) TubeArchivist has these videos, new or changed: looked at now (TubeArchivist's new videos, below) |
 | `GET /api/problems` | Posts that couldn't be fully saved |
 | `GET /api/feed.xml?token=<key>` | Private podcast RSS of all audio |
 | `GET /files/<path>` | Images, thumbnails, attachments, documents |
@@ -96,15 +99,16 @@ Item lists leave out posts above the user's tier. Add `include_locked=true` to i
 **Ping (v0.17):** what the archiver has, so apps can ask for only that, once per session:
 
 ```json
-{"name": "jrwi-archiver", "version": "0.15.0", "contract": "0.33",
+{"name": "jrwi-archiver", "version": "0.16.0", "contract": "0.34",
  "features": ["post_progress", "tags", "continue", "stop", "feed", "stats", "reparse", "podcast", "watched",
               "transcript", "transcript_jobs", "transcript_claims", "transcript_program", "event_ids", "save_device",
-              "youtube_progress", "next", "show_counts", "coordinator_token"],
+              "youtube_progress", "next", "show_counts", "coordinator_token", "stream", "ta_seen", "job_events",
+              "transcript_events", "files_changed"],
  "watched_left": 120.0, "pc_program": "1.4"}
 ```
 
 - **`contract`:** the version of this contract the archiver follows.
-- **`features`:** a name for each optional part it has: `post_progress` (`progress` on posts), `tags` (`GET /api/tags` and `tag`), `continue` (`GET /api/continue`), `stop` (`POST /api/stop`), `feed` (`GET /api/feed`), `stats` (`GET /api/stats`), since v0.20 `reparse` (`POST /api/reparse`) and `podcast` (`GET /api/podcast` and `POST /api/podcast/read`), since v0.22 `watched` (the archiver marks episodes watched, below), since v0.23 `transcript` (`GET /api/transcript`), since v0.24 `transcript_jobs` (hearing on another computer), and since v0.28 `transcript_claims` (claims on jobs) and `transcript_program` (`GET /api/transcripts/program`), and since v0.33 `event_ids` (`id` and `after` on events), `save_device` (`device` and `player` on progress), `youtube_progress` (a kept video's YouTube post in its own timeline), `next` (`GET /api/items/{postId}/next`), `show_counts` (`shows` in the stats) and `coordinator_token` (a second token). Later optional parts get names of their own, and apps ignore names they don't know.
+- **`features`:** a name for each optional part it has: `post_progress` (`progress` on posts), `tags` (`GET /api/tags` and `tag`), `continue` (`GET /api/continue`), `stop` (`POST /api/stop`), `feed` (`GET /api/feed`), `stats` (`GET /api/stats`), since v0.20 `reparse` (`POST /api/reparse`) and `podcast` (`GET /api/podcast` and `POST /api/podcast/read`), since v0.22 `watched` (the archiver marks episodes watched, below), since v0.23 `transcript` (`GET /api/transcript`), since v0.24 `transcript_jobs` (hearing on another computer), and since v0.28 `transcript_claims` (claims on jobs) and `transcript_program` (`GET /api/transcripts/program`), and since v0.33 `event_ids` (`id` and `after` on events), `save_device` (`device` and `player` on progress), `youtube_progress` (a kept video's YouTube post in its own timeline), `next` (`GET /api/items/{postId}/next`), `show_counts` (`shows` in the stats) and `coordinator_token` (a second token), and since v0.34 `stream` (`GET /api/stream`), `ta_seen` (`POST /api/tubearchivist/seen`), `files_changed`, `transcript_events` and `job_events` (those events). Later optional parts get names of their own, and apps ignore names they don't know.
 - **`watched_left` (v0.22):** how many seconds before the end of a version an episode counts as watched, from the archiver's Settings (2 minutes unless changed; 0 means at the very end). See Progress.
 - **`pc_program` (v0.28):** the version of the PC program this archiver hands out, such as `"1.4"`.
 
@@ -112,6 +116,42 @@ Item lists leave out posts above the user's tier. Add `include_locked=true` to i
 - **Another place:** `show` and `tab` pick another show's tab the item is placed in (its `places`); by default its own `show` and main `tab`. An item that isn't in the tab asked for gets `404`.
 - **`kind=video`** (or `audio`) skips items without one, so a player goes to the next thing it can play.
 - **Locked items** are skipped unless `include_locked=true`, as in the lists.
+
+**The stream (v0.34):** `GET /api/stream` is a server-sent events stream (`text/event-stream`), for the media coordinator and for apps while they run, in place of asking `GET /api/events` and `GET /api/status` again and again.
+
+```
+retry: 3000
+
+event: ready
+data: {"last_id": 1412}
+
+id: 1413
+event: job_claimed
+data: {"id": 1413, "type": "job_claimed", "at": "…", "post_id": 300, "title": "…", "message": "Being heard by LAPTOP", "data": {"item_id": 300, "by": "LAPTOP", "until": "…"}}
+
+event: progress
+data: {"item_id": 300, "post_id": 298, "position": 1234.5, "duration": 11695, "finished": false, "updated_at": "…", "device": "Pixel", "player": "…"}
+
+event: status
+data: { /* Status, as GET /api/status */ }
+
+: keep-alive
+```
+
+- **The token goes in `Authorization`,** as for any other request (a browser's `EventSource` can't send it; `?token=` works too, but puts it in the address).
+- **`ready`** comes first, with the newest event's `id` at that moment.
+- **Events** (Event, below) come with their `id` as the SSE `id:` line and their `type` as the SSE `event:` name, the whole event as JSON on the `data:` line, as `GET /api/events` gives it.
+- **Carrying on:** a client that reconnects sends `Last-Event-ID: <id>`, as SSE clients do, and gets every event after it first. Events are kept, so nothing is missed however long it was away.
+- **`progress`:** each progress save as it's made, by an app or the web app: the item, and what `PUT /api/progress` answered (the place in the timeline of the post it was saved to, with `device` and `player`). These aren't kept and have no `id`; a client that was away reads `GET /api/progress/{postId}` for what it needs. The media coordinator copies them to Jellyfin and TubeArchivist, reading each version's own place, and skips those it made itself by their `device`.
+- **`status`:** the Status (as `GET /api/status`) whenever what a check or the background is doing changes, at most every 2 seconds. Not kept, no `id`.
+- **Keep-alive:** a comment line every 15 seconds when nothing else is sent.
+- **The stream ends after 10 minutes** (or after `?seconds=`, if fewer), and the client reconnects with `Last-Event-ID`.
+- **At most 16 streams** are open at once; past that it answers `503`, and the client asks `GET /api/events` instead.
+
+**TubeArchivist's new videos (v0.34):** `POST /api/tubearchivist/seen` with `{"videos": [{"youtube_id": "JRWI136ytAA", "change": "new"}, {"youtube_id": "KEEPERytBB", "change": "changed"}]}`, or `{"youtube_ids": ["JRWI136ytAA"]}` for new ones, tells the archiver that TubeArchivist has these videos: just downloaded (`new`), or changed, such as by a reindex that rewrote the file (`changed`). The media coordinator sends every video it sees downloaded, and the reindexes it asks for.
+- **Any YouTube ID:** up to 200 at a time. The archiver answers `202` with `{"queued": 2, "check_running": false}` straight away and looks at them in the background, never alongside a check (a check looks at them anyway).
+- **What it does with them:** a video that's an episode's YouTube version gets its length and TubeArchivist's size asked again, and its episode is handed over (or its gap measured) as at a check. A new upload on one of the shows' channels is matched to the archived episode it may be (see "Found in TubeArchivist"). An episode heard from TubeArchivist's copy asks about its sound again when it's next needed. Other videos are left alone.
+- **The archiver's own checks** still ask TubeArchivist, for what nobody told it about: TubeArchivist's API can't list videos by when they were refreshed.
 
 **Tags (v0.17):**
 - **`GET /api/tags`:** the site's tags that archived posts in the user's tier carry, with how many such posts carry each, sorted by name whatever the capitals, as the web feed's tag picker lists them.
@@ -204,7 +244,7 @@ Locked posts are left out unless `include_locked=true`. A page holds up to 50 po
  "timed_with": "small.en", "found": 0.794, "source": "server", "heard_with": ["small.en"], "sound_changed": false,
  "sound": {"post_id": 298, "timeline": "audio", "size": 187654321, "duration": 11695.0, "url": "/api/audio/298",
            "name": "Through the Fire.m4a", "source": "archive"},
- "hotwords": null, "archiver": "0.15.0", "program": "1.4", "claimed": null,
+ "hotwords": null, "archiver": "0.16.0", "program": "1.4", "claimed": null,
  "hearing": {"chunk": 600.0, "overlap": 10.0, "language": "en", "beam_size": 1, "word_timestamps": true,
              "vad_filter": true, "condition_on_previous_text": false}}
 ```
@@ -456,7 +496,14 @@ A single post, never merged with its other versions. It has the same fields as a
 ```
 
 - **`id` (v0.33):** rises with each event. `GET /api/events?after=<id>` gives the events after it, oldest first, up to 1,000 at a time, so a reader keeps the last `id` it saw and asks again with it until the answer is empty. `since` compares times kept to the second, so a reader that passes the last event's `at` can miss another made in the same second; `after` can't.
-
-- **`type`:** one of `new_item`, `video_handed_over` (v0.15), `check_failed` or `login_failed`.
+- **`type`:** one of `new_item`, `video_handed_over` (v0.15), `check_failed` or `login_failed`, and since v0.34 `files_changed`, `transcript_changed`, `job_waiting`, `job_claimed`, `job_released` and `job_timed`. Apps ignore types they don't know.
+- **`data` (v0.34):** what the event carries beyond its post and message, on the types below; missing on the others.
 - **`new_item`:** sent once per item, when it has finished archiving.
 - **`video_handed_over` (v0.15):** an item's archived video was deleted because TubeArchivist has it (decision 15). `post_id` is the item's `id`; `message` names the YouTube ID. Apps holding that item can load it again.
+- **`files_changed` (v0.34):** files the archiver created, changed or deleted in Jellyfin's folder, gathered while a check, a re-read or a hand-over ran: `{"all": false, "count": 2, "paths": [{"path": "Riptide/Season 01/Riptide - S01E136 - Through the Fire [jrwi-300].mp4", "change": "created"}, {"path": "Riptide", "change": "modified"}]}`. `path` is relative to Jellyfin's folder (the archiver's `/jrwi/videos`); a folder stands for its show's `tvshow.nfo` and art. `change` is `created`, `modified` (a video's `.nfo` was rewritten, or it was moved away and back) or `deleted`. Past 500 paths, `all` is `true` and `paths` empty: the whole folder changed. `post_id` is `null`. The media coordinator maps the paths to Jellyfin's own mount and passes them to Jellyfin's `POST /Library/Media/Updated`; until it does, Jellyfin's own scan finds them.
+- **`transcript_changed` (v0.34):** an episode's transcript lines changed, so an app that keeps them can fetch them again: `{"item_id": 300, "why": "timed", "aligned": true}`. `why` is `read` (read again, with `lines`), `timed` (a new timing in use) or `shift` (moved on its admin page, with `shift`).
+- **Job events (v0.34),** for computers hearing episodes (Hearing on another computer, above), each with `item_id`:
+  - **`job_waiting`:** an episode has come to wait to be heard and nobody has claimed it: newly read, its sound changed, or a claim let go of or run out. The first time the archiver looks, after an update, it only notes what waits, so `GET /api/transcripts/jobs` is still where a computer starts.
+  - **`job_claimed`:** someone claimed it (`by`, `until`), the server's own hearing included (`by` `server`, `until` `null`). Renewing a claim makes no event.
+  - **`job_released`:** a claim was let go of (`by`), or the server stopped hearing it without a timing.
+  - **`job_timed`:** it was heard (`model`, `source` `server` or `pc`, and `replaced`, whether its timing is now in use).

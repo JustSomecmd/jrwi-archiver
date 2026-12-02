@@ -52,6 +52,8 @@ class Scheduler:
         self.transcripts_manual = False      # "Time transcripts now": until all are done, whatever the schedule
         self._carry_over_switch()
         self.updates_wake = threading.Event()   # Check for a new version, on the admin page
+        self.seen_lock = threading.Lock()
+        self.seen_pending: dict[str, str] = {}  # YouTube ID -> new or changed, from the media coordinator (v0.34)
         self.thread = threading.Thread(target=self._loop, name="jrwi-scheduler", daemon=True)
         self.updates_thread = threading.Thread(target=self._updates_loop, name="jrwi-updates", daemon=True)
         self.bg_thread = threading.Thread(target=self._bg_loop, name="jrwi-background", daemon=True)
@@ -112,6 +114,29 @@ class Scheduler:
 
     def stop(self) -> None:
         self.archiver.stop_event.set()
+
+    def seen(self, videos: dict[str, str]) -> None:
+        """TubeArchivist has these videos, new or changed (POST /api/tubearchivist/seen, v0.34): looked at next, in
+        the scheduler's thread, so never alongside a check (which looks at them anyway)."""
+        with self.seen_lock:
+            for yid, change in videos.items():
+                if self.seen_pending.get(yid) != "changed":
+                    self.seen_pending[yid] = change
+        self.wake.set()
+
+    def _look_at_seen(self) -> None:
+        with self.seen_lock:
+            videos, self.seen_pending = self.seen_pending, {}
+        if not videos:
+            return
+        for yid in videos:
+            self.transcripts._ta_seen.pop(yid, None)   # asked again when its sound is next needed
+        try:
+            result = self.archiver.look_at(videos)
+            log.info("TubeArchivist's new and changed videos: %s", result)
+        except Exception:
+            log.exception("looking at TubeArchivist's new videos failed")
+        self.kick_background()
 
     # ------------------------------------------------------------------ transcripts, in the background
 
@@ -243,6 +268,10 @@ class Scheduler:
                     continue
                 if self._transcripts_due():
                     self._transcripts()
+                try:
+                    self.transcripts.announce_waiting()   # claims that ran out leave their episodes free again
+                except Exception:
+                    log.exception("announcing waiting episodes failed")
                 # Woken at once when something new came up while it ran (a check's new posts, a button), or else
                 # once a minute, to see whether timing's hours have begun
                 self.bg_wake.wait(60)
@@ -329,6 +358,10 @@ class Scheduler:
                 log.info("the podcast feed has a new episode; checking the site")
             manual = woke or self.wake.is_set() or from_feed
             self.wake.clear()
+            if self.seen_pending:
+                self._look_at_seen()
+                if not (self.check_requested or self.reparse_requested or from_feed):
+                    continue
             if self.reparse_requested:
                 self.reparse_requested = False
                 self._reparse()
