@@ -56,7 +56,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
           # The weekly build takes nothing from the cache: a cached layer keeps the packages it was built with
-          no-cache: ${{ github.event_name == 'schedule' }}
+          no-cache: ${{ github.event_name != 'push' }}
           pull: true
 
   # Known vulnerabilities in the image just published. A job of its own with read-only rights, so the scanner never
