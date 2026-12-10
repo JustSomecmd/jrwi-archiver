@@ -319,8 +319,11 @@ class Archiver:
                 if self.merge_card(card):
                     known_streak = 0
                     new_posts += 1
-                elif not card["pinned"]:
-                    known_streak += 1
+                else:
+                    if not card["locked"]:
+                        self.note_edited(card["id"], frame)
+                    if not card["pinned"]:
+                        known_streak += 1
                 if card.get("published") and not card["pinned"]:
                     oldest = min(oldest or card["published"], card["published"])
             going_back = incremental and window and known_streak >= STOP_AFTER_KNOWN
@@ -338,6 +341,25 @@ class Archiver:
         if seen_ids and not self.stop_event.is_set() and (reached_end or oldest):
             self.note_gone_posts(seen_ids, None if reached_end else oldest)
         return first_soup
+
+    def note_edited(self, post_id: int, frame) -> None:
+        """A post archived before whose card now links something its archived copy doesn't, such as a transcript
+        added to an episode months later (Judgement #13 to #17, reported on 2026-12-10), is downloaded again with
+        this check: its page and comments, and the files newly linked; files already saved are kept. Only links
+        count, not wording, so a card that reads a little differently from the page never fetches every post."""
+        post = self.db.post(post_id)
+        if not post or post["status"] not in ("complete", "partial") or post.get("refetch"):
+            return
+        try:
+            _, _, links = P.extract_body(P.post_card(frame))
+        except Exception:   # a card the parser can't read is left to the next full download
+            return
+        have = {P.url_key(link.get("url") or "") for link in post.get("links") or []}
+        new = [link for link in links if link.get("url") and P.url_key(link["url"]) not in have]
+        if new:
+            log.info("post %s links %d thing(s) its archived copy doesn't (%s); downloading it again",
+                     post_id, len(new), ", ".join(link.get("text") or urlparse(link["url"]).netloc for link in new[:3]))
+            self.db.update("posts", "id", post_id, {"refetch": "page"})
 
     def note_gone_posts(self, seen: set[int], since: str | None) -> None:
         """Mark posts that the feed no longer shows (site_gone), such as a members-only episode taken down once its

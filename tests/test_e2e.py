@@ -2082,3 +2082,33 @@ def test_youtube_only_episodes_are_heard_from_tubearchivist(app, client, monkeyp
     out = client.get("/api/transcripts/jobs?all=true").json()
     gone = [x for x in out["left_out"] if x["item_id"] == 297]
     assert gone and "only on YouTube" in gone[0]["why"] and "isn't connected" in gone[0]["why"], out["left_out"]
+
+
+def test_a_link_added_to_an_old_post_downloads_it_again(app):
+    """0.17.1 (Judgement #13 to #17, reported on 2026-12-10): the site added transcripts to posts archived months
+    before. A card that links something the archived copy doesn't marks the post to be downloaded again; reading
+    the whole feed when nothing changed marks none."""
+    from jrwi.site import parse as P
+    archiver, db = app.state.archiver, app.state.db
+    archiver.stop_event.clear()
+    archiver.crawl_feed(full=True)
+    assert db.q("SELECT id FROM posts WHERE refetch IS NOT NULL") == []
+    post = next(p for p in db.q("SELECT * FROM posts WHERE status='complete' AND url LIKE ? ORDER BY id",
+                                         (os.environ["JRWI_SITE"] + "%",)) if p["links"])
+    db.update("posts", "id", post["id"], {"refetch": None})
+
+    def card(links):
+        body = "".join(f'<p><a href="{u}">{t}</a></p>' for t, u in links)
+        return P.soup_of(f'<turbo-frame id="post_{post["id"]}"><div class="post"><div class="post__body">'
+                         f'<div class="rich-text" data-trim-target="content">{body}</div></div></div></turbo-frame>'
+                         ).find("turbo-frame")
+    same = [(link["text"], link["url"]) for link in post["links"]]
+    archiver.note_edited(post["id"], card(same))
+    assert db.post(post["id"])["refetch"] is None
+    archiver.note_edited(post["id"], card([(t, u + ("&" if "?" in u else "?") + "usp=sharing") for t, u in same]))
+    assert db.post(post["id"])["refetch"] is None   # the same address, shared another way
+    archiver.note_edited(post["id"], card(same + [("Episode transcription here.",
+                                                   "https://docs.google.com/document/d/1NewTranscriptDoc/edit")]))
+    assert db.post(post["id"])["refetch"] == "page"
+    assert archiver.run_check()["result"] == "ok"
+    assert db.post(post["id"])["refetch"] is None
