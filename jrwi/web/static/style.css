@@ -654,3 +654,4 @@ ol.steps { padding-left: 1.2rem; } ol.steps li { margin: .45rem 0; } ol.steps co
   border: 1px solid rgba(255, 255, 255, .15); border-radius: 999px; font-size: .85rem; }
 .rolled-chip button { all: unset; cursor: pointer; padding: 0 .35rem; border-radius: 999px; line-height: 1.3; opacity: .7; }
 .rolled-chip button:hover, .rolled-chip button:focus-visible { opacity: 1; background: rgba(255, 255, 255, .12); }
+.art-target { display: flex; gap: .5rem; flex-wrap: wrap; }

@@ -44,7 +44,8 @@ from .. import updates as updates_mod
 from .. import rolled as rolled_mod
 from ..db import Db, now
 from ..tubearchivist import TaError, TubeArchivist
-from ..organize import (ART_SOURCES, GENERIC_TAG_TABS, MAX_PICTURE, MEDIA_KINDS, TABS, add_show, art_choices, choose_show_art,
+from ..organize import (ART_SOURCES, GENERIC_TAG_TABS, MAX_PICTURE, MEDIA_KINDS, TABS, add_show, art_choices, audio_art_rel, choose_audio_art,
+                        choose_show_art,
                         classify_all, delete_saved_override, drop_shared_show_art, norm, post_pictures, refresh_jellyfin,
                         reorganize, saved_overrides, set_art_override, show_tag_names, tag_role)
 from ..scheduler import Scheduler
@@ -1013,8 +1014,14 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
                     "ORDER BY published DESC, id DESC")
         logo = db.setting("site_logo")
         items = []
+        show_art: dict = {}
         for r in rows:
             a = r["media"]["audio"]
+            # The show's picture for audio players, when the user set one (0.19.0); else the feed's own picture
+            if r["show_id"] not in show_art:
+                show_art[r["show_id"]] = audio_art_rel(db, db.one("SELECT art, audio_art FROM shows WHERE id=?", (r["show_id"],)))
+            art = show_art[r["show_id"]]
+            item_image = f"<itunes:image href=\"{escape(base + files_url(art) + '?token=' + token)}\"/>" if art else ""
             date = r["published"] or r["first_seen"]
             try:
                 pub = format_datetime(datetime.fromisoformat(iso(date)))
@@ -1026,7 +1033,7 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
                 f"<enclosure url=\"{escape(f'{base}/api/audio/{r['id']}?token={token}')}\" "
                 f"length=\"{a.get('size') or 0}\" type=\"{escape(a.get('mime') or 'audio/mp4')}\"/>"
                 + (f"<itunes:duration>{r['duration']}</itunes:duration>" if r["duration"] else "")
-                + "</item>")
+                + item_image + "</item>")
         image = f"<itunes:image href=\"{escape(base + files_url(logo) + '?token=' + token)}\"/>" if logo else ""
         xml = ('<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0" '
                'xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel>'
@@ -1601,7 +1608,7 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
     PICTURES_PER_PAGE = 40
 
     @app.get("/admin/shows/{show_id}", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
-    def admin_show(request: Request, show_id: str, page: int = 1, error: str = "", done: str = ""):
+    def admin_show(request: Request, show_id: str, page: int = 1, error: str = "", done: str = "", target: str = ""):
         row = db.one("SELECT * FROM shows WHERE id=?", (show_id,))
         if not row:
             raise HTTPException(404, "No such show")
@@ -1614,7 +1621,10 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
                       saved=[(r, files_url(r)) for r in saved_overrides(paths.archive, row)],
                       choices=[(c, files_url(c)) for c in art_choices(row)],
                       from_posts=[{**p, "url": files_url(p["rel"])} for p in shown], page=page, pages=pages,
-                      total=len(from_posts), max_mb=MAX_PICTURE // 1024 // 1024, error=error, done=done)
+                      total=len(from_posts), max_mb=MAX_PICTURE // 1024 // 1024, error=error, done=done,
+                      # 0.19.0: the same pictures can be picked for audio players (target=audio)
+                      target="audio" if target == "audio" else "", audio_art=files_url(audio_art_rel(db, row)),
+                      audio_choice=row.get("audio_art"))
 
     def rolled_editor_rows(show_id: str) -> tuple[list[dict], list[dict]]:
         """A show's Just Rolled With It items, oldest first, with what each is matched to and a suggestion, and the
@@ -1713,9 +1723,32 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
         rows, episodes = rolled_editor_rows(show_id)
         return render_rolled(request, row, rows, episodes, errors=errors, typed=typed, saved=saved)
 
-    def back_to_show(show_id: str, error: str = "", done: str = "") -> RedirectResponse:
+    def back_to_show(show_id: str, error: str = "", done: str = "", audio: bool = False) -> RedirectResponse:
         q = f"?error={quote(error)}" if error else (f"?done={quote(done)}" if done else "")
+        if audio:
+            q += ("&" if q else "?") + "target=audio"
         return RedirectResponse(f"/admin/shows/{quote(show_id)}{q}", 303)
+
+    @app.post("/admin/shows/{show_id}/audio-art", dependencies=[Depends(web_auth)])
+    def admin_show_audio_art(show_id: str, choice: str = Form(...)):
+        """The show's picture for audio players (0.19.0): a picture in the archive, "show", "logo", or "auto" for
+        each episode's own."""
+        try:
+            choose_audio_art(db, paths.archive, show_id, choice)
+        except ValueError as e:
+            return back_to_show(show_id, error=str(e), audio=True)
+        return back_to_show(show_id, done="audio_off" if choice == "auto" else "audio_on", audio=True)
+
+    @app.post("/admin/shows/{show_id}/audio-art/upload", dependencies=[Depends(web_auth)])
+    async def admin_show_audio_art_upload(show_id: str, picture: UploadFile = File(...)):
+        data = await picture.read(MAX_PICTURE + 1)
+        try:
+            if not data:
+                raise ValueError("pick a picture to upload first")
+            set_art_override(db, paths.archive, show_id, data, audio=True)
+        except ValueError as e:
+            return back_to_show(show_id, error=str(e), audio=True)
+        return back_to_show(show_id, done="audio_on", audio=True)
 
     @app.post("/admin/shows/{show_id}/art", dependencies=[Depends(web_auth)])
     def admin_show_art(show_id: str, choice: str = Form(...)):

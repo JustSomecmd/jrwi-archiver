@@ -1,8 +1,9 @@
 {% extends "base.html" %}
 {% set active = 'admin' %}
 {% block title %}{{ show.name }} · Shows · JRWI archive{% endblock %}
+{% set action = '/admin/shows/' ~ show.id ~ ('/audio-art' if target == 'audio' else '/art') %}
 {% macro pick(rel, url, label='', on=false) -%}
-<form method="post" action="/admin/shows/{{ show.id }}/art"><input type="hidden" name="choice" value="{{ rel }}">
+<form method="post" action="{{ action }}"><input type="hidden" name="choice" value="{{ rel }}">
   <button type="submit" class="show-pick{% if on %} on{% endif %}"{% if label %} title="{{ label }}"{% endif %}>
     <img src="{{ url }}" alt="" loading="lazy">{% if label %}<span>{{ label }}</span>{% endif %}</button></form>
 {%- endmacro %}
@@ -10,10 +11,42 @@
 <a class="back" href="/admin/shows">&lsaquo; Shows</a>
 <h1>{{ show.name }}</h1>
 <p><a class="btn ghost small" href="/admin/shows/{{ show.id }}/rolled">Match Just Rolled With It to episodes</a></p>
+<p class="art-target">
+  <a class="btn {{ 'ghost' if target == 'audio' else '' }} small" href="/admin/shows/{{ show.id }}">Show picture</a>
+  <a class="btn {{ '' if target == 'audio' else 'ghost' }} small" href="/admin/shows/{{ show.id }}?target=audio">Picture for audio players</a>
+</p>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
-{% if done == 'on' %}<p class="ok">Override on. This picture stays until you turn the override off.</p>
+{% if done == 'audio_on' %}<p class="ok">Audio players now show this picture for {{ show.name }}'s episodes.</p>
+{% elif done == 'audio_off' %}<p class="ok">Off. Audio players show each episode's own picture again.</p>
+{% elif done == 'on' %}<p class="ok">Override on. This picture stays until you turn the override off.</p>
 {% elif done == 'off' %}<p class="ok">Override off. The picture is automatic again.</p>
 {% elif done == 'deleted' %}<p class="ok">Picture deleted.</p>{% endif %}
+{% if target == 'audio' %}
+<div class="panel">
+  <h3>Picture for audio players</h3>
+  {% if audio_choice %}
+  {% if audio_art %}<p><img class="show-pick-now" src="{{ audio_art }}" alt=""></p>{% endif %}
+  <p><span class="badge acc">On</span>
+    {% if audio_choice == 'show' %}Following the show's picture{% if not audio_art %}, which isn't saved yet; until it is,
+    each episode shows its own{% endif %}.{% elif audio_choice == 'logo' %}The JRWI logo.{% else %}You set this picture.{% endif %}
+    Audio players show it for every {{ show.name }} episode in place of the small picture the site gives each audio post.</p>
+  <form method="post" action="/admin/shows/{{ show.id }}/audio-art"><input type="hidden" name="choice" value="auto">
+    <p><button class="btn" type="submit">Turn it off</button>
+    <span class="muted small">Each episode shows its own picture again.</span></p></form>
+  {% else %}
+  <p class="muted small">Off: each episode shows its own picture, the one the site gives its audio post, which is often
+    small. Upload or pick a picture below, or use the show's picture.</p>
+  {% endif %}
+  {% if audio_choice != 'show' %}
+  <form method="post" action="/admin/shows/{{ show.id }}/audio-art"><input type="hidden" name="choice" value="show">
+    <p><button class="btn ghost" type="submit">Use the show's picture</button>
+    <span class="muted small">Follows the show's picture, also when you change it later.</span></p></form>
+  {% endif %}
+</div>
+<p class="muted">Used by the archive's podcast feed (each episode's picture), the web app's audio player, and in the API
+  as the <code>image</code> of an episode's audio, for the apps' audio players. Videos and the show's tile keep their own
+  pictures. A square picture of 1400 pixels or more looks best in podcast apps.</p>
+{% else %}
 <div class="panel">
   <h3>Picture</h3>
   <p><img class="show-pick-now" src="{{ art or logo }}" alt=""></p>
@@ -33,14 +66,16 @@
 </div>
 <p class="muted">The picture is used for the show's tile on Home, in the API (so the apps show it too) and for the show's
   poster and background in Jellyfin.</p>
+{% endif %}
 
 <h2>Upload a picture</h2>
-<form method="post" action="/admin/shows/{{ show.id }}/art/upload" enctype="multipart/form-data" class="row">
+<form method="post" action="{{ action }}/upload" enctype="multipart/form-data" class="row">
   <input type="file" name="picture" accept="image/jpeg,image/png,image/gif,image/webp" required>
   <button class="btn" type="submit">Upload and use</button>
 </form>
-<p class="muted small">JPEG, PNG, GIF or WebP, up to {{ max_mb }} MB. Jellyfin's poster is 2:3 (tall); a picture of another
-  shape is fitted whole onto it.</p>
+<p class="muted small">JPEG, PNG, GIF or WebP, up to {{ max_mb }} MB. {% if target == 'audio' %}Podcast apps show it
+  square; a picture of another shape is fitted or cropped by each app.{% else %}Jellyfin's poster is 2:3 (tall); a picture of another
+  shape is fitted whole onto it.{% endif %}</p>
 
 {% if saved %}
 <h2>Your pictures</h2>
@@ -48,8 +83,8 @@
 <div class="show-picks">
   {% for rel, url in saved %}
   <div class="show-pick-wrap">
-    {{ pick(rel, url, on=(override and rel == show.art)) }}
-    {% if rel != show.art %}<form method="post" action="/admin/shows/{{ show.id }}/art/delete"><input type="hidden" name="file" value="{{ rel }}">
+    {{ pick(rel, url, on=(rel == show.audio_art if target == 'audio' else (override and rel == show.art))) }}
+    {% if rel != show.art and rel != show.audio_art %}<form method="post" action="/admin/shows/{{ show.id }}/art/delete"><input type="hidden" name="file" value="{{ rel }}">
       <button class="btn ghost small" type="submit">Delete</button></form>{% endif %}
   </div>
   {% endfor %}
@@ -59,7 +94,7 @@
 <h2>From the show's page on the site</h2>
 <div class="show-picks">
   {% for rel, url in choices %}{{ pick(rel, url) }}{% endfor %}
-  {% if logo %}{{ pick('logo', logo, 'JRWI logo', on=(override and not show.art)) }}{% endif %}
+  {% if logo %}{{ pick('logo', logo, 'JRWI logo', on=(show.audio_art == 'logo' if target == 'audio' else (override and not show.art))) }}{% endif %}
 </div>
 {% if not choices %}<p class="muted small">No pictures were found on this show's page{% if not show.page_url %}: it doesn't have one on the site{% endif %}.</p>{% endif %}
 
@@ -71,9 +106,10 @@
 </div>
 {% if pages > 1 %}
 <p class="pager">
-  {% if page > 1 %}<a class="btn ghost" href="?page={{ page - 1 }}">&lsaquo; Newer</a>{% endif %}
+  {% set t = '&target=audio' if target == 'audio' else '' %}
+  {% if page > 1 %}<a class="btn ghost" href="?page={{ page - 1 }}{{ t | safe }}">&lsaquo; Newer</a>{% endif %}
   <span class="muted small">Page {{ page }} of {{ pages }}</span>
-  {% if page < pages %}<a class="btn ghost" href="?page={{ page + 1 }}">Older &rsaquo;</a>{% endif %}
+  {% if page < pages %}<a class="btn ghost" href="?page={{ page + 1 }}{{ t | safe }}">Older &rsaquo;</a>{% endif %}
 </p>
 {% endif %}
 {% else %}
@@ -81,7 +117,7 @@
 {% endif %}
 
 <h2>Any picture in the archive</h2>
-<form method="post" action="/admin/shows/{{ show.id }}/art" class="row">
+<form method="post" action="{{ action }}" class="row">
   <input type="text" name="choice" placeholder="/files/posts/…/picture.jpg" required style="flex: 1; min-width: 240px">
   <button class="btn" type="submit">Use this picture</button>
 </form>

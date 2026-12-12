@@ -187,9 +187,9 @@ def archive_file(archive: Path, ref: str) -> Path | None:
     return f if f.is_file() else None
 
 
-def set_art_override(db: Db, archive: Path, show_id: str, data: bytes) -> str:
+def set_art_override(db: Db, archive: Path, show_id: str, data: bytes, audio: bool = False) -> str:
     """Make a picture the show's override. It's saved in the show's own override folder, named by its content, so the
-    same picture set twice is one file."""
+    same picture set twice is one file. audio=True makes it the show's picture for audio players instead (0.19.0)."""
     if not db.one("SELECT id FROM shows WHERE id=?", (show_id,)):
         raise ValueError("no such show")
     if len(data) > MAX_PICTURE:
@@ -203,8 +203,38 @@ def set_art_override(db: Db, archive: Path, show_id: str, data: bytes) -> str:
     if not f.exists():
         f.write_bytes(data)
     rel = f.relative_to(archive).as_posix()
-    db.update("shows", "id", show_id, {"art": rel, "art_source": "override"})
+    db.update("shows", "id", show_id, {"audio_art": rel} if audio else {"art": rel, "art_source": "override"})
     return rel
+
+
+def choose_audio_art(db: Db, archive: Path, show_id: str, choice: str) -> None:
+    """The picture audio players show for the show's episodes (0.19.0, asked for by the user on 2026-12-12, as the
+    pictures the site gives audio posts are small): "auto" turns it off, so each episode shows its own; "show" follows
+    the show's picture; "logo" is the JRWI logo; anything else is a picture in the archive, copied to the show's
+    override folder as for the show's picture."""
+    if not db.one("SELECT id FROM shows WHERE id=?", (show_id,)):
+        raise ValueError("no such show")
+    if choice in ("auto", "show", "logo"):
+        db.update("shows", "id", show_id, {"audio_art": None if choice == "auto" else choice})
+        return
+    f = archive_file(archive, choice)
+    if not f:
+        raise ValueError("there's no such picture in the archive")
+    if f.stat().st_size > MAX_PICTURE:
+        raise ValueError(f"that picture is over {MAX_PICTURE // 1024 // 1024} MB")
+    set_art_override(db, archive, show_id, f.read_bytes(), audio=True)
+
+
+def audio_art_rel(db: Db, show: dict | None) -> str | None:
+    """The file audio players show for a show's episodes, or None when each episode shows its own."""
+    choice = (show or {}).get("audio_art")
+    if not choice:
+        return None
+    if choice == "show":
+        return show.get("art") or db.setting("site_logo")
+    if choice == "logo":
+        return db.setting("site_logo")
+    return choice
 
 
 def choose_show_art(db: Db, archive: Path, show_id: str, choice: str) -> None:
@@ -234,16 +264,16 @@ def saved_overrides(archive: Path, show: dict) -> list[str]:
     folder = override_folder(archive, show["id"])
     files = sorted((f for f in folder.glob("*") if f.is_file()), key=lambda f: -f.stat().st_mtime) if folder.is_dir() else []
     rels = [f.relative_to(archive).as_posix() for f in files]
-    return sorted(rels, key=lambda r: r != show.get("art"))
+    return sorted(rels, key=lambda r: (r != show.get("art"), r != show.get("audio_art")))
 
 
 def delete_saved_override(db: Db, archive: Path, show_id: str, ref: str) -> None:
     """Delete a picture from a show's override folder. The one in use stays."""
-    show = db.one("SELECT art FROM shows WHERE id=?", (show_id,))
+    show = db.one("SELECT art, audio_art FROM shows WHERE id=?", (show_id,))
     f = archive_file(archive, ref)
     if not show or not f or f.parent != override_folder(archive, show_id).resolve():
         raise ValueError("that isn't one of the show's saved pictures")
-    if f.relative_to(archive.resolve()).as_posix() == show["art"]:
+    if f.relative_to(archive.resolve()).as_posix() in (show["art"], show["audio_art"]):
         raise ValueError("that picture is in use; pick another or turn the override off first")
     f.unlink()
 

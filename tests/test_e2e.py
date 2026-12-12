@@ -1035,7 +1035,7 @@ def test_api_for_the_apps(app, client):
     """Contract v0.17: tags, the feed, Continue watching, Stop, the archive's stats, and the ping saying it has them."""
     from jrwi import CONTRACT, FEATURES
     ping = TestClient(app).get("/api/ping").json()   # needs no token
-    assert ping["contract"] == CONTRACT == "0.36" and set(ping["features"]) == set(FEATURES)
+    assert ping["contract"] == CONTRACT == "0.37" and set(ping["features"]) == set(FEATURES)
     assert {"post_progress", "tags", "continue", "stop", "feed", "stats"} <= set(ping["features"])
 
     # Tags: listed with counts, picked by name whatever the capitals, and found by q
@@ -2247,3 +2247,56 @@ def test_rolled_box_reads_back_as_written(app):
     # Two episodes share a number (Riptide's two #68s) and only one is chosen: the other is written as left out
     assert R.spec_of(db, [a], pair[0], {pair: [a, b]}) == f"{pair[1]}, -p{b}"
     assert R.spec_of(db, [a], pair[0], {pair: [a]}) == f"{pair[1]}"
+
+
+def test_show_picture_for_audio_players(app, client):
+    from jrwi.web.serialize import files_url
+    """0.19.0 (contract v0.37, asked for by the user on 2026-12-12): a show can have its own picture for audio
+    players, in place of the small one the site gives each audio post."""
+    db = app.state.db
+    web = TestClient(app)
+    if not db.setting("web_password_hash"):
+        web.post("/setup", data={"password": "test-password", "password2": "test-password"})
+    web.post("/login", data={"password": "test-password"})
+    item = client.get("/api/items/298").json()
+    audio_post = db.post(item["audio"]["post_id"])
+    show = item["show"]
+    own = item["audio"]["image"]
+    assert own == (files_url(audio_post["thumbnail"]) if audio_post["thumbnail"] else item["thumbnail"])
+    assert client.get(f"/api/shows/{show}").json()["audio_image"] is None
+    feed = client.get("/api/feed.xml").text
+    assert feed.count("<itunes:image") == 1                                   # only the feed's own picture
+
+    page = web.get(f"/admin/shows/{show}?target=audio").text
+    assert "Picture for audio players" in page and f'action="/admin/shows/{show}/audio-art/upload"' in page
+
+    # Follow the show's picture
+    r = web.post(f"/admin/shows/{show}/audio-art", data={"choice": "show"}, follow_redirects=False)
+    assert r.status_code == 303 and "target=audio" in r.headers["location"]
+    show_image = client.get(f"/api/shows/{show}").json()["image"]
+    assert client.get(f"/api/shows/{show}").json()["audio_image"] == show_image
+    assert client.get("/api/items/298").json()["audio"]["image"] == show_image
+
+    # A picture of its own, uploaded; the show's picture stays as it was
+    png = b"\x89PNG\r\n\x1a\n" + b"\0" * 64
+    r = web.post(f"/admin/shows/{show}/audio-art/upload", files={"picture": ("big.png", png, "image/png")},
+                 follow_redirects=False)
+    assert r.status_code == 303 and "done=audio_on" in r.headers["location"]
+    rel = db.one("SELECT audio_art FROM shows WHERE id=?", (show,))["audio_art"]
+    assert rel.endswith(".png")
+    got = client.get("/api/items/298").json()["audio"]["image"]
+    assert got.endswith(rel.split("/")[-1]) and client.get(f"/api/shows/{show}").json()["image"] == show_image
+    assert client.get(f"/api/posts/{audio_post['id']}").json()["audio"]["image"] == got
+    assert client.get(got).status_code == 200
+    feed = client.get("/api/feed.xml").text
+    assert rel.split("/")[-1] in feed and feed.count("<itunes:image") >= 2
+    assert f'src="{got}"' in web.get("/items/298").text                         # the web app's audio player
+    # The picture in use can't be deleted from the saved ones
+    r = web.post(f"/admin/shows/{show}/art/delete", data={"file": rel}, follow_redirects=False)
+    assert "error=" in r.headers["location"]
+
+    # Off again: each episode its own
+    web.post(f"/admin/shows/{show}/audio-art", data={"choice": "auto"})
+    assert client.get("/api/items/298").json()["audio"]["image"] == own
+    assert web.post(f"/admin/shows/{show}/audio-art", data={"choice": "/files/nothing.png"},
+                    follow_redirects=False).headers["location"].find("error=") > 0

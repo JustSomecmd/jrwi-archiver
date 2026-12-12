@@ -35,7 +35,7 @@
   {% if a %}
     <div class="audioplayer" data-pane="audio" data-avg {% if v and v.url %}hidden{% endif %}>
       <div class="inner">
-        {% if item.thumbnail %}<img class="art" src="{{ item.thumbnail }}" alt="">{% endif %}
+        {% set art = a.image or item.thumbnail %}{% if art %}<img class="art" src="{{ art }}" alt="">{% endif %}
         <div class="controls">
           <audio controls preload="metadata" src="{{ a.url }}" data-progress="{{ a.post_id }}"
             data-start="{{ progress.position if progress and not progress.finished else 0 }}"></audio>

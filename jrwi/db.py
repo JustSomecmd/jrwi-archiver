@@ -50,7 +50,8 @@ CREATE INDEX IF NOT EXISTS comments_post ON comments(post_id, position);
 CREATE TABLE IF NOT EXISTS shows (
     id TEXT PRIMARY KEY, name TEXT, description TEXT, page_url TEXT,
     poster TEXT, banner TEXT, sort INTEGER, aliases TEXT DEFAULT '[]',
-    source TEXT, art TEXT, art_source TEXT, art_options TEXT DEFAULT '[]', seasons TEXT DEFAULT '[]'
+    source TEXT, art TEXT, art_source TEXT, art_options TEXT DEFAULT '[]', seasons TEXT DEFAULT '[]',
+    audio_art TEXT
 );
 
 CREATE TABLE IF NOT EXISTS tags (id TEXT PRIMARY KEY, name TEXT, count INTEGER);
@@ -149,7 +150,7 @@ class Db:
                             "handover": "TEXT", "site_gone": "TEXT",
                             "episode_sort": "REAL", "published_at": "TEXT", "date_guessed": "INTEGER DEFAULT 0"},
                   "shows": {"source": "TEXT", "art": "TEXT", "art_source": "TEXT", "art_options": "TEXT DEFAULT '[]'",
-                            "seasons": "TEXT DEFAULT '[]'"},
+                            "seasons": "TEXT DEFAULT '[]'", "audio_art": "TEXT"},
                   "progress": {"timeline": "TEXT", "device": "TEXT", "player": "TEXT"},
                   "youtube_videos": {"channel_id": "TEXT"},
                   "events": {"data": "TEXT"},

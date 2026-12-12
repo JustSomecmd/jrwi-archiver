@@ -11,6 +11,7 @@ from bs4.element import PreformattedString
 
 from ..config import Paths
 from .. import rolled as rolled_mod
+from ..organize import audio_art_rel
 from ..db import Db
 from ..organize import TAB_NAMES, TABS, is_audio_post
 from ..site.parse import url_key
@@ -134,8 +135,16 @@ class Serializer:
             a = (m["media"] or {}).get("audio")
             if a and (self.paths.archive / a["path"]).exists():
                 return {"post_id": m["id"], "url": f"/api/audio/{m['id']}", "mime": a.get("mime"),
-                        "size": a.get("size"), "duration": a.get("duration") or m["duration"]}
+                        "size": a.get("size"), "duration": a.get("duration") or m["duration"],
+                        # v0.37: the picture for audio players: the show's audio picture when the user set one,
+                        # else the audio post's own, else the item's
+                        "image": self.audio_image(m, members)}
         return None
+
+    def audio_image(self, post: dict, members: list[dict]) -> str | None:
+        show = self.db.one("SELECT art, audio_art FROM shows WHERE id=?", (post.get("show_id"),)) if post.get("show_id") else None
+        rel = audio_art_rel(self.db, show) or post.get("thumbnail") or next((m["thumbnail"] for m in members if m["thumbnail"]), None)
+        return files_url(rel)
 
     @staticmethod
     def sync_of(primary: dict, video: dict | None, audio: dict | None) -> dict | None:
@@ -341,7 +350,9 @@ class Serializer:
         out = {"id": row["id"], "name": row["name"], "description": row["description"] or "",
                # v0.12: the show's picture (poster and banner are the same one), and image never empty
                "poster": art, "banner": art, "image": art or files_url(self.db.setting("site_logo")),
-               "item_count": stats["n"], "latest": iso(stats["latest"])}
+               "item_count": stats["n"], "latest": iso(stats["latest"]),
+               # v0.37: the picture audio players show for its episodes, set by the user, or null for each episode's own
+               "audio_image": files_url(audio_art_rel(self.db, row))}
         if with_tabs:
             counts: dict[str, int] = {}
             per_season: dict[str, dict[int, int]] = {"episodes": {}, "aftershow": {}}
