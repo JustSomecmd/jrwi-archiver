@@ -613,6 +613,7 @@ document.querySelectorAll("#rolled-editor").forEach((form) => {
   const rows = [...form.querySelectorAll("[data-rolled-row]")];
   const read = (text, season) => {
     const found = [];
+    const drop = new Set();
     for (const raw of text.trim().split(/[,;\s]+/).filter(Boolean)) {
       let m = raw.match(/^s(\d{1,2})(?:e(\d{1,3})(?:-(?:s\d{1,2}e)?(\d{1,3}))?)?:?$/i);
       if (m) {
@@ -620,18 +621,19 @@ document.querySelectorAll("#rolled-editor").forEach((form) => {
         if (m[2]) for (let n = +m[2]; n <= +(m[3] || m[2]); n++) found.push([season, n]);
         continue;
       }
+      if ((m = raw.match(/^-p(\d{1,12})$/i))) { drop.add(+m[1]); continue; }
       if ((m = raw.match(/^p(\d{1,12})$/i))) { found.push(["p", +m[1]]); continue; }
       m = raw.match(/^#?(\d{1,3})(?:-#?(\d{1,3}))?$/);
       if (!m || +(m[2] || m[1]) < +m[1] || +(m[2] || m[1]) - +m[1] > 50) return { error: `can't read "${raw}"` };
       for (let n = +m[1]; n <= +(m[2] || m[1]); n++) found.push([season, n]);
     }
-    const titles = [];
+    const ids = [];
     for (const [s, n] of found) {
-      const hit = s === "p" ? (data.posts[`p${n}`] ? [data.posts[`p${n}`]] : null) : data.numbers[`${s}:${n}`];
+      const hit = s === "p" ? (data.posts[n] ? [n] : null) : data.numbers[`${s}:${n}`];
       if (!hit) return { error: s === "p" ? `p${n} isn't one of this show's episodes` : `no episode ${n} in season ${s}` };
-      titles.push(...hit);
+      for (const id of hit) if (!ids.includes(id) && !drop.has(id)) ids.push(id);
     }
-    return { titles };
+    return { ids };
   };
   const saves = form.querySelectorAll("[data-rolled-save]");
   const refresh = () => {
@@ -641,8 +643,25 @@ document.querySelectorAll("#rolled-editor").forEach((form) => {
       const was = row.querySelector("input[type=hidden]").value;
       const preview = row.querySelector("[data-rolled-preview]");
       const out = read(box.value, +box.dataset.season);
-      preview.textContent = out.error || (out.titles.length ? out.titles.join(" · ") : (box.value.trim() ? "" : "No episode"));
+      preview.replaceChildren();
       preview.classList.toggle("error", !!out.error);
+      if (out.error) preview.textContent = out.error;
+      else if (!out.ids.length) preview.textContent = box.value.trim() ? "" : "No episode";
+      // One chip per episode matched; its × leaves that one out (as -p<post> in the box)
+      else out.ids.forEach((id) => {
+        const chip = document.createElement("span");
+        chip.className = "rolled-chip";
+        chip.textContent = data.posts[id] || `post ${id}`;
+        const x = document.createElement("button");
+        x.type = "button";
+        x.tabIndex = -1;
+        x.dataset.rolledDrop = id;
+        x.title = "Leave this one out";
+        x.setAttribute("aria-label", `Leave out ${chip.textContent}`);
+        x.textContent = "×";
+        chip.append(x);
+        preview.append(chip);
+      });
       const dirty = box.value.trim() !== was.trim();
       row.classList.toggle("rolled-dirty", dirty);
       if (dirty) changed++;
@@ -667,6 +686,16 @@ document.querySelectorAll("#rolled-editor").forEach((form) => {
   form.addEventListener("input", refresh);
   form.addEventListener("change", (e) => { if (e.target.matches("[data-rolled-only], [data-rolled-season]")) filter(); });
   form.addEventListener("click", (e) => {
+    const leave = e.target.closest("[data-rolled-drop]");
+    if (leave) {
+      const box = leave.closest("td").querySelector("input[type=text]");
+      const id = leave.dataset.rolledDrop;
+      // A post named on its own is taken out of the box; one a number matched is left out with -p<post>
+      const own = new RegExp(`(^|[,;\\s]+)p${id}(?=$|[,;\\s])`, "i");
+      box.value = own.test(box.value) ? box.value.replace(own, "").replace(/^[,;\s]+/, "") : `${box.value.trim()} -p${id}`;
+      refresh();
+      return;
+    }
     const one = e.target.closest("[data-suggest]");
     if (one) { one.closest("td").querySelector("input[type=text]").value = one.dataset.suggest; refresh(); return; }
     if (e.target.closest("[data-rolled-fill]")) {

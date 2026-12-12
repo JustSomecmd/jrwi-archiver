@@ -51,7 +51,7 @@ This is the same text as the contract part of the integration docs in the user's
 
 | Method and path | What it does |
 |---|---|
-| `GET /api/ping` | `{"name": "jrwi-archiver", "version": "0.18.0", "contract": "0.36", "features": [...]}` (Ping, below). Needs no token. |
+| `GET /api/ping` | `{"name": "jrwi-archiver", "version": "0.18.1", "contract": "0.36", "features": [...]}` (Ping, below). Needs no token. |
 | `GET /api/status` | Archiver state (below) |
 | `POST /api/check` | Starts a check. `?full=true` reads the whole feed. `202` when started, `409` if one is running. |
 | `POST /api/reparse` | (v0.20) Re-reads the saved pages with the current parsers, as the admin page's Re-read saved pages does: `202` with `{"started": true}`, or `409` when a check or a re-read is running. It runs as its own job, with `step` `reparse` in the status, and `POST /api/stop` stops it. |
@@ -105,7 +105,7 @@ Item lists leave out posts above the user's tier. Add `include_locked=true` to i
 **Ping (v0.17):** what the archiver has, so apps can ask for only that, once per session:
 
 ```json
-{"name": "jrwi-archiver", "version": "0.18.0", "contract": "0.36",
+{"name": "jrwi-archiver", "version": "0.18.1", "contract": "0.36",
  "features": ["post_progress", "tags", "continue", "stop", "feed", "stats", "reparse", "podcast", "watched",
               "transcript", "transcript_jobs", "transcript_claims", "transcript_program", "event_ids", "save_device",
               "youtube_progress", "next", "show_counts", "coordinator_token", "stream", "ta_seen", "job_events",
@@ -137,7 +137,7 @@ Item lists leave out posts above the user's tier. Add `include_locked=true` to i
   - **`next`:** the next episode in the show's Episodes that has a video or audio, as `GET /api/items/{postId}/next?tab=episodes` gives it (with `kind` passed on), skipping posts that only carry an episode's number, such as an art scene; `null` after the last, or when the item isn't an episode.
   - An app asks when an episode ends: "Watch Just Rolled With It, or go on to #136?", with the Rolled whose `after_this` is `true`.
 - **`GET /api/rolled?show=riptide`:** every match, `{"links": [{"rolled": 297, "episodes": [289, 300]}]}`, oldest Rolled first, for an app that keeps them. `show` keeps the matches with the Rolled or one of its episodes in that show.
-- **`PUT /api/items/{postId}/covers`** with `{"episodes": [289, 298]}`: makes a Rolled item about exactly these episodes, any post of each; `[]` clears them. It answers `{"item_id": 297, "covers": [289, 300]}`; `400` for anything but up to 100 post IDs, a post that doesn't exist, or the Rolled itself.
+- **`PUT /api/items/{postId}/covers`** with `{"episodes": [289, 298]}`: makes a Rolled item about exactly these episodes, any post of each; `[]` clears them. It answers `{"item_id": 297, "covers": [289, 300]}`; `400` for anything but up to 100 post IDs, a post that doesn't exist, the Rolled itself, or (since 0.18.1) another Just Rolled With It.
 - **`rolled_changed`:** the event recorded when a Rolled's episodes change, by the editor or the API (see Event).
 
 **The stream (v0.34):** `GET /api/stream` is a server-sent events stream (`text/event-stream`), for the media coordinator and for apps while they run, in place of asking `GET /api/events` and `GET /api/status` again and again.
@@ -267,7 +267,7 @@ Locked posts are left out unless `include_locked=true`. A page holds up to 50 po
  "timed_with": "small.en", "found": 0.794, "source": "server", "heard_with": ["small.en"], "sound_changed": false,
  "sound": {"post_id": 298, "timeline": "audio", "size": 187654321, "duration": 11695.0, "url": "/api/audio/298",
            "name": "Through the Fire.m4a", "source": "archive"},
- "hotwords": null, "archiver": "0.18.0", "program": "1.4", "claimed": null,
+ "hotwords": null, "archiver": "0.18.1", "program": "1.4", "claimed": null,
  "hearing": {"chunk": 600.0, "overlap": 10.0, "language": "en", "beam_size": 1, "word_timestamps": true,
              "vad_filter": true, "condition_on_previous_text": false}}
 ```

@@ -2193,3 +2193,57 @@ def test_rolled_suggestions_and_boxes():
     assert R.suggest({"title": "JRWI | Show #5", "season": 1, "date": "2026-01-06"}, eps, None) == [15]   # the #5 out before it
     assert R.suggest({"title": "JRWI | Show", "season": 1, "date": "2026-01-07"}, eps, "2026-01-04") == [15, 16, 17]
     assert R.suggest({"title": "JRWI | Show #99", "season": 1, "date": "2026-01-02"}, eps, None) == [11, 12]
+
+
+def test_rolled_never_matches_a_rolled(app, client):
+    """0.18.1 (reported by the user on 2026-12-12): a Rolled tagged only with its show's plain tag is in the show's
+    Episodes too, with the episode's number, so typing the number matched it as well as the episode. It's left out
+    now, matches already made that way are taken out, and × (-p<post>) leaves out any one match by hand."""
+    from jrwi import rolled as R
+    db = app.state.db
+    web = TestClient(app)
+    if not db.setting("web_password_hash"):
+        web.post("/setup", data={"password": "test-password", "password2": "test-password"})
+    web.post("/login", data={"password": "test-password"})
+    ep136 = client.get("/api/items/298").json()["id"]
+    ep135 = client.get("/api/items/288").json()["id"]
+    rolled = client.get("/api/items/297").json()["id"]
+    other = client.get("/api/items/289").json()["id"]
+    was = db.one("SELECT tab, tabs, episode, season FROM posts WHERE id=?", (other,))
+    # Make 289 a second Rolled, in Riptide's Episodes too with #136, as the real site's plain-tagged ones are
+    db.update("posts", "id", other, {"tabs": ["episodes", "aftershow"], "episode": 136, "season": 1})
+    try:
+        assert R.is_rolled(db, other)
+        page = web.get("/admin/shows/riptide/rolled").text
+        r = web.post("/admin/shows/riptide/rolled", data={f"covers_{rolled}": "136", f"was_{rolled}": ""},
+                     follow_redirects=False)
+        assert r.status_code == 303
+        assert client.get(f"/api/items/{rolled}").json()["covers"] == [ep136]
+        assert client.put(f"/api/items/{rolled}/covers", json={"episodes": [other]}).status_code == 400
+        # A match made by 0.18.0 is taken out when the archiver starts
+        db.x("INSERT INTO rolled_links (rolled_post, episode_post, at) VALUES (?, ?, 'x')", (rolled, other))
+        assert R.drop_rolled_episodes(db) == 1
+        assert client.get(f"/api/items/{rolled}").json()["covers"] == [ep136]
+        lookup = json.loads(html.unescape(page.split('id="rolled-lookup">')[1].split("</script>")[0]))
+        assert str(other) not in lookup["posts"] and lookup["numbers"]["1:136"] == [ep136]
+    finally:
+        db.update("posts", "id", other, {"tabs": json.loads(was["tabs"]) if isinstance(was["tabs"], str) else was["tabs"],
+                                          "episode": was["episode"], "season": was["season"]})
+    # × leaves one match out: -p<post>, kept in the box when the page is opened again
+    r = web.post("/admin/shows/riptide/rolled", data={f"covers_{rolled}": "135-136 -p" + str(ep135),
+                                                       f"was_{rolled}": "136"}, follow_redirects=False)
+    assert r.status_code == 303
+    assert client.get(f"/api/items/{rolled}").json()["covers"] == [ep136]
+    assert R.parse_spec("68 -p55", 1) == [(1, 68), ("x", 55)]
+    assert client.put(f"/api/items/{rolled}/covers", json={"episodes": []}).status_code == 200
+
+
+def test_rolled_box_reads_back_as_written(app):
+    from jrwi import rolled as R
+    db = app.state.db
+    a, b = (r["id"] for r in db.q("SELECT id FROM posts WHERE episode IS NOT NULL ORDER BY id LIMIT 2"))
+    pa = db.one("SELECT season, episode FROM posts WHERE id=?", (a,))
+    pair = (pa["season"] or 1, pa["episode"])
+    # Two episodes share a number (Riptide's two #68s) and only one is chosen: the other is written as left out
+    assert R.spec_of(db, [a], pair[0], {pair: [a, b]}) == f"{pair[1]}, -p{b}"
+    assert R.spec_of(db, [a], pair[0], {pair: [a]}) == f"{pair[1]}"

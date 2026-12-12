@@ -25,6 +25,27 @@ def item_id(db: Db, post_id: int) -> int | None:
     return p["pair_id"] or p["id"]
 
 
+def is_rolled(db: Db, item: int) -> bool:
+    """Whether an item is a Just Rolled With It: in a show's aftershow tab. One tagged only with its show's plain tag
+    is in the show's Episodes too, and its title carries the episode's number ("Just Rolled With It | Riptide #136"),
+    so a typed number matched it as well as the episode (reported by the user on 2026-12-12)."""
+    p = db.one("SELECT tab, tabs, places FROM posts WHERE id=?", (item,)) or {}
+    return p.get("tab") == "aftershow" or "aftershow" in (p.get("tabs") or []) or \
+        any(str(pl).endswith(":aftershow") for pl in (p.get("places") or []))
+
+
+def drop_rolled_episodes(db: Db) -> int:
+    """Takes out matches that made a Rolled about another Rolled, which 0.18.0's editor let through when a typed
+    number was a Rolled's too (reported by the user on 2026-12-12). Returns how many it took out."""
+    gone = 0
+    for r in db.q("SELECT rolled_post, episode_post FROM rolled_links"):
+        ep = item_id(db, r["episode_post"])
+        if ep is None or is_rolled(db, ep):
+            db.x("DELETE FROM rolled_links WHERE rolled_post=? AND episode_post=?", (r["rolled_post"], r["episode_post"]))
+            gone += 1
+    return gone
+
+
 def member_ids(db: Db, item: int) -> list[int]:
     return [item] + [r["id"] for r in db.q("SELECT id FROM posts WHERE pair_id=?", (item,))]
 
@@ -74,6 +95,8 @@ def set_covers(db: Db, rolled_post: int, episode_posts: list[int]) -> tuple[list
             raise ValueError(f"no post {p}")
         if i == rolled:
             raise ValueError("a Rolled can't be about itself")
+        if is_rolled(db, i):
+            raise ValueError(f"post {p} is a Just Rolled With It, not an episode")
         if i not in wanted:
             wanted.append(i)
     marks = ",".join("?" * len(ids := member_ids(db, rolled)))
@@ -136,6 +159,10 @@ def parse_spec(text: str, default_season: int) -> list[tuple]:
                 a, b = int(m.group(2)), int(m.group(3) or m.group(2))
                 out += [(season, n) for n in range(a, b + 1)]
             continue
+        m = re.fullmatch(r"(?i)-p(\d{1,12})", raw)
+        if m:
+            out.append(("x", int(m.group(1))))   # leaves out an episode a number matched, by its post ID
+            continue
         m = re.fullmatch(r"(?i)p(\d{1,12})", raw)
         if m:
             out.append(("p", int(m.group(1))))   # an episode by its post ID, for one without a number
@@ -150,16 +177,19 @@ def parse_spec(text: str, default_season: int) -> list[tuple]:
     return list(dict.fromkeys(out))
 
 
-def spec_of(db: Db, items: list[int], default_season: int) -> str:
-    """The editor's text for a Rolled's episodes: "13-15", or "S1 9, S2 1" across seasons."""
-    pairs, loose = [], []
+def spec_of(db: Db, items: list[int], default_season: int, numbered: dict | None = None) -> str:
+    """The editor's text for a Rolled's episodes: "13-15", or "S1 9, S2 1" across seasons. numbered, the show's
+    episodes by (season, number), says when a number stands for more episodes than these (Riptide's two #68s): the
+    ones left out are then written as "-p<post>", so the box reads back as the same episodes."""
+    pairs, loose, chosen = [], [], set(items)
     for i in items:
         p = db.one("SELECT season, episode FROM posts WHERE id=?", (i,)) or {}
         if p.get("episode") is None:
             loose.append(f"p{i}")   # an episode without a number, by its post ID
         else:
             pairs.append((p.get("season") or 1, p["episode"]))
-    pairs.sort()
+    pairs = sorted(set(pairs))
+    left_out = [f"-p{other}" for pair in pairs for other in (numbered or {}).get(pair, []) if other not in chosen]
     parts, season = [], default_season
     k = 0
     while k < len(pairs):
@@ -173,7 +203,7 @@ def spec_of(db: Db, items: list[int], default_season: int) -> str:
             text, season = f"S{s} {text}", s
         parts.append(text)
         k += 1
-    return ", ".join(parts + loose)
+    return ", ".join(parts + loose + left_out)
 
 
 def suggest(rolled: dict, episodes: list[dict], earlier_rolled_day: str | None) -> list[int]:

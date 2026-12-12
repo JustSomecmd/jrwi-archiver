@@ -132,6 +132,8 @@ def human_duration(s) -> str:
 def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> FastAPI:
     paths = paths or Paths.from_env()
     db = Db(paths.data / "jrwi.db")
+    if (dropped := rolled_mod.drop_rolled_episodes(db)):
+        log.info("took out %d Rolled matched to another Rolled", dropped)
     for key in ("api_token", "session_secret"):
         if not db.setting(key):
             db.set_setting(key, new_token())
@@ -1617,34 +1619,42 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
     def rolled_editor_rows(show_id: str) -> tuple[list[dict], list[dict]]:
         """A show's Just Rolled With It items, oldest first, with what each is matched to and a suggestion, and the
         show's episodes, for the Rolled editor."""
-        sql, args = item_query(show=show_id, tab="episodes", order="asc", include_locked=True)
-        # Only episodes with a video or audio: a post such as "Riptide #135 | Art Scene" carries the number too
-        episodes = [{"id": r["id"], "title": r["title"], "season": r["season"] or 1, "episode": r["episode"],
-                     "date": r["published"]} for r in db.q(sql, args) if r["path_kind"] in MEDIA_KINDS]
         sql, args = item_query(show=show_id, tab="aftershow", order="asc", include_locked=True)
+        rolled_rows = db.q(sql, args)
+        sql, args = item_query(show=show_id, tab="episodes", order="asc", include_locked=True)
+        # Only episodes with a video or audio: a post such as "Riptide #135 | Art Scene" carries the number too.
+        # And no Rolled: one tagged with the show's own tag is in its Episodes too, with the episode's number
+        # (0.18.1, reported by the user on 2026-12-12)
+        episodes = [{"id": r["id"], "title": r["title"], "season": r["season"] or 1, "episode": r["episode"],
+                     "date": r["published"]} for r in db.q(sql, args)
+                    if r["path_kind"] in MEDIA_KINDS and not rolled_mod.is_rolled(db, r["id"])]
+        numbered: dict[tuple, list[int]] = {}
+        for e in episodes:
+            if e["episode"] is not None:
+                numbered.setdefault((e["season"], e["episode"]), []).append(e["id"])
         rows, before = [], None
-        for r in db.q(sql, args):
+        for r in rolled_rows:
             season = r["season"] or 1
             now_covers = rolled_mod.covers(db, r["id"])
             guess = rolled_mod.suggest({"title": r["title"], "season": season, "date": r["published"]}, episodes, before)
             rows.append({"id": r["id"], "title": r["title"], "date": (r["published"] or "")[:10], "season": season,
-                         "spec": rolled_mod.spec_of(db, now_covers, season), "covers": now_covers,
-                         "suggest": rolled_mod.spec_of(db, guess, season) if guess else "",
+                         "spec": rolled_mod.spec_of(db, now_covers, season, numbered), "covers": now_covers,
+                         "suggest": rolled_mod.spec_of(db, guess, season, numbered) if guess else "",
                          "locked": bool(r["locked"]) or r["status"] == "locked"})
             before = r["published"] or before
         return rows, episodes
 
     def render_rolled(request: Request, row: dict, rows: list[dict], episodes: list[dict], errors: dict | None = None,
                       typed: dict | None = None, saved: int | None = None) -> HTMLResponse:
-        lookup = {f"{e['season']}:{e['episode']}": [] for e in episodes if e["episode"] is not None}
+        lookup: dict[str, list[int]] = {}
         for e in episodes:
             if e["episode"] is not None:
-                lookup[f"{e['season']}:{e['episode']}"].append(e["title"])
+                lookup.setdefault(f"{e['season']}:{e['episode']}", []).append(e["id"])
         titles = {e["id"]: e["title"] for e in episodes}
         for r in rows:
-            r["cover_titles"] = [titles.get(i) or (db.post(i) or {}).get("title") or f"post {i}" for i in r["covers"]]
+            r["cover_titles"] = [(i, titles.get(i) or (db.post(i) or {}).get("title") or f"post {i}") for i in r["covers"]]
         return render(request, "admin_rolled.html", show=row, rows=rows, errors=errors or {}, typed=typed or {},
-                      saved=saved, lookup=lookup, posts={f"p{e['id']}": e["title"] for e in episodes},
+                      saved=saved, lookup=lookup, posts={str(e["id"]): e["title"] for e in episodes},
                       unmatched=sum(1 for r in rows if not r["covers"]),
                       seasons=sorted({r["season"] for r in rows}))
 
@@ -1679,7 +1689,11 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
                 continue
             try:
                 ids: list[int] = []
+                drop: set[int] = set()
                 for token in rolled_mod.parse_spec(text, r["season"]):
+                    if token[0] == "x":
+                        drop.add(token[1])
+                        continue
                     if token[0] == "p":
                         if token[1] not in known:
                             raise ValueError(f"p{token[1]} isn't one of this show's episodes")
@@ -1689,6 +1703,7 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
                     if not hit:
                         raise ValueError(f"this show has no episode {token[1]} in season {token[0]}")
                     ids += hit
+                ids = [i for i in ids if i not in drop]
                 if change_covers(r["id"], ids):
                     saved += 1
             except ValueError as e:

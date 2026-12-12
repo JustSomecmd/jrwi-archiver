@@ -10,7 +10,8 @@
 <p class="muted small">Write episode numbers: <code>13</code>, <code>13-15</code> or <code>13, 15</code>. Numbers are in the
   Rolled's own season unless you write another first: <code>S2 3-4</code>, or <code>S1 9, S2 1</code> across two.
   <code>p12345</code> is an episode by its post number. Leave a box empty for a Rolled about no episode. Under each box
-  you see the episodes it will be matched to. Tab or Enter goes to the next box.</p>
+  you see the episodes it will be matched to; × on one leaves it out (the box gets <code>-p12345</code>, which
+  you can also type). Tab or Enter goes to the next box.</p>
 {% if saved is not none %}<p class="ok">Saved {{ saved }} Rolled{% if errors %}; the ones marked below weren't saved{% endif %}.</p>{% endif %}
 {% if errors %}<p class="error">{{ errors | length }} box{{ 'es' if errors | length != 1 }} couldn't be read. What you typed is still in them.</p>{% endif %}
 {% if not rows %}
@@ -38,7 +39,7 @@
       <input type="hidden" name="was_{{ r.id }}" value="{{ r.spec }}">
       {% if r.suggest and r.suggest != r.spec %}<button type="button" class="btn ghost small" tabindex="-1" data-suggest="{{ r.suggest }}">Suggested: {{ r.suggest }}</button>{% endif %}
       {% if err %}<div class="error small">{{ err }}</div>{% endif %}
-      <div class="muted small" data-rolled-preview>{% if r.cover_titles %}{{ r.cover_titles | join(' · ') }}{% endif %}</div>
+      <div class="muted small" data-rolled-preview>{% for i, t in r.cover_titles %}<span class="rolled-chip">{{ t }}</span>{% endfor %}</div>
     </td></tr>
   {% endfor %}
 </table></div>
