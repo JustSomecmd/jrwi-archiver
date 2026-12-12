@@ -41,9 +41,10 @@ from .. import files as files_mod
 from .. import debug, handover, live, podcast
 from .. import transcripts as transcripts_mod
 from .. import updates as updates_mod
+from .. import rolled as rolled_mod
 from ..db import Db, now
 from ..tubearchivist import TaError, TubeArchivist
-from ..organize import (ART_SOURCES, GENERIC_TAG_TABS, MAX_PICTURE, TABS, add_show, art_choices, choose_show_art,
+from ..organize import (ART_SOURCES, GENERIC_TAG_TABS, MAX_PICTURE, MEDIA_KINDS, TABS, add_show, art_choices, choose_show_art,
                         classify_all, delete_saved_override, drop_shared_show_art, norm, post_pictures, refresh_jellyfin,
                         reorganize, saved_overrides, set_art_override, show_tag_names, tag_role)
 from ..scheduler import Scheduler
@@ -490,6 +491,67 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
             at = ids.index(primary["id"])
             following = ids[at + 1] if at + 1 < len(ids) else None
         return item_out(db.post(following)) if following else None
+
+    @app.get("/api/items/{post_id}/after", dependencies=[Depends(api_auth)])
+    def api_item_after(post_id: int, kind: str | None = None, include_locked: bool = False):
+        """What can follow an episode (v0.36): its Just Rolled With It, as matched on the admin page, and the next
+        episode, so an app can ask "Watch the Rolled, or go on?" when it ends. A Rolled about several episodes has
+        after_this true only on the last of them, where it's meant to be watched."""
+        primary = get_primary(post_id)
+        out = []
+        for rid in rolled_mod.rolled_for(db, primary["id"]):
+            r = db.post(rid)
+            if not r or r["status"] == "gone" or (not include_locked and (r["locked"] or r["status"] == "locked")):
+                continue
+            entry = item_out(r)
+            entry["after_this"] = bool(entry["covers"]) and entry["covers"][-1] == primary["id"]
+            out.append(entry)
+        following, at = None, primary["id"]
+        if "episodes" in (primary.get("tabs") or [primary["tab"]]):
+            # The next episode that plays: past posts that only carry a number, such as "#135 | Art Scene"
+            for _ in range(50):
+                following = api_item_next(at, show=primary["show_id"] or "other", tab="episodes", kind=kind,
+                                          include_locked=include_locked)
+                if not following or following["video"] or following["audio"]:
+                    break
+                at, following = following["id"], None
+        return {"item_id": primary["id"], "rolled": out, "next": following}
+
+    @app.put("/api/items/{post_id}/covers", dependencies=[Depends(api_auth)])
+    async def api_item_covers(post_id: int, request: Request):
+        """Which episodes a Just Rolled With It item is about (v0.36), as the admin page's Rolled editor sets them:
+        {"episodes": [post IDs]}, any post of each episode; [] clears them."""
+        try:
+            body = await request.json()
+        except Exception:
+            raise HTTPException(400, "send JSON")
+        episodes = body.get("episodes") if isinstance(body, dict) else None
+        if not isinstance(episodes, list) or not all(isinstance(e, int) and not isinstance(e, bool) for e in episodes) \
+                or len(episodes) > 100:
+            raise HTTPException(400, "give episodes, a list of up to 100 post IDs")
+        primary = get_primary(post_id)
+        try:
+            change_covers(primary["id"], episodes)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"item_id": primary["id"], "covers": rolled_mod.covers(db, primary["id"])}
+
+    @app.get("/api/rolled", dependencies=[Depends(api_auth)])
+    def api_rolled(show: str | None = None):
+        """Every Just Rolled With It item matched to episodes (v0.36), oldest first: {"rolled": id, "episodes": [ids]}.
+        show keeps those with the Rolled or an episode in that show."""
+        return {"links": rolled_mod.all_links(db, show)}
+
+    def change_covers(rolled_id: int, episodes: list[int]) -> bool:
+        """Sets a Rolled's episodes and, when that changed anything, records rolled_changed. True when it did."""
+        before, after = rolled_mod.set_covers(db, rolled_id, episodes)
+        if before == after:
+            return False
+        r = db.post(rolled_id)
+        db.event("rolled_changed", f"About {len(after)} episode{'s' if len(after) != 1 else ''}" if after
+                 else "Not matched to any episode", rolled_id, r["title"] if r else None,
+                 data={"item_id": rolled_id, "covers": after, "before": before})
+        return True
 
     @app.get("/api/items/{post_id}/comments", dependencies=[Depends(api_auth)])
     def api_comments(post_id: int, page: int = 1, page_size: int = 50):
@@ -1174,7 +1236,11 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
         sql, args = item_query(show=item["show"], separate=True)
         more = [ser.post_summary(r) for r in db.q(f"SELECT * FROM ({sql}) WHERE id != ? LIMIT 8", args + [post["id"]])]
         tx = transcripts.row(item["item_id"]) if item.get("transcript") else None
+        # Just Rolled With It matched by hand (0.18.0): an episode's Rolled, or the episodes a Rolled is about
+        rolled = [p for p in (db.post(i) for i in item.get("rolled") or []) if p]
+        covered = [p for p in (db.post(i) for i in item.get("covers") or []) if p]
         return render(request, "item.html", item=item, comments=comments["items"], show=show, places=places,
+                      rolled=rolled, covered=covered,
                       progress=audio_at, tx=tx,
                       video_progress=video_at,
                       more=more, csort=csort)
@@ -1547,6 +1613,90 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
                       choices=[(c, files_url(c)) for c in art_choices(row)],
                       from_posts=[{**p, "url": files_url(p["rel"])} for p in shown], page=page, pages=pages,
                       total=len(from_posts), max_mb=MAX_PICTURE // 1024 // 1024, error=error, done=done)
+
+    def rolled_editor_rows(show_id: str) -> tuple[list[dict], list[dict]]:
+        """A show's Just Rolled With It items, oldest first, with what each is matched to and a suggestion, and the
+        show's episodes, for the Rolled editor."""
+        sql, args = item_query(show=show_id, tab="episodes", order="asc", include_locked=True)
+        # Only episodes with a video or audio: a post such as "Riptide #135 | Art Scene" carries the number too
+        episodes = [{"id": r["id"], "title": r["title"], "season": r["season"] or 1, "episode": r["episode"],
+                     "date": r["published"]} for r in db.q(sql, args) if r["path_kind"] in MEDIA_KINDS]
+        sql, args = item_query(show=show_id, tab="aftershow", order="asc", include_locked=True)
+        rows, before = [], None
+        for r in db.q(sql, args):
+            season = r["season"] or 1
+            now_covers = rolled_mod.covers(db, r["id"])
+            guess = rolled_mod.suggest({"title": r["title"], "season": season, "date": r["published"]}, episodes, before)
+            rows.append({"id": r["id"], "title": r["title"], "date": (r["published"] or "")[:10], "season": season,
+                         "spec": rolled_mod.spec_of(db, now_covers, season), "covers": now_covers,
+                         "suggest": rolled_mod.spec_of(db, guess, season) if guess else "",
+                         "locked": bool(r["locked"]) or r["status"] == "locked"})
+            before = r["published"] or before
+        return rows, episodes
+
+    def render_rolled(request: Request, row: dict, rows: list[dict], episodes: list[dict], errors: dict | None = None,
+                      typed: dict | None = None, saved: int | None = None) -> HTMLResponse:
+        lookup = {f"{e['season']}:{e['episode']}": [] for e in episodes if e["episode"] is not None}
+        for e in episodes:
+            if e["episode"] is not None:
+                lookup[f"{e['season']}:{e['episode']}"].append(e["title"])
+        titles = {e["id"]: e["title"] for e in episodes}
+        for r in rows:
+            r["cover_titles"] = [titles.get(i) or (db.post(i) or {}).get("title") or f"post {i}" for i in r["covers"]]
+        return render(request, "admin_rolled.html", show=row, rows=rows, errors=errors or {}, typed=typed or {},
+                      saved=saved, lookup=lookup, posts={f"p{e['id']}": e["title"] for e in episodes},
+                      unmatched=sum(1 for r in rows if not r["covers"]),
+                      seasons=sorted({r["season"] for r in rows}))
+
+    @app.get("/admin/shows/{show_id}/rolled", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
+    def admin_rolled(request: Request, show_id: str, saved: int | None = None):
+        """The Rolled editor (0.18.0): which episodes each of a show's Just Rolled With It posts is about, typed as
+        episode numbers, all saved at once."""
+        row = db.one("SELECT * FROM shows WHERE id=?", (show_id,))
+        if not row:
+            raise HTTPException(404, "No such show")
+        rows, episodes = rolled_editor_rows(show_id)
+        return render_rolled(request, row, rows, episodes, saved=saved)
+
+    @app.post("/admin/shows/{show_id}/rolled", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
+    async def admin_rolled_save(request: Request, show_id: str):
+        """Saves every box that changed; one that can't be read is shown again with what was typed, and the
+        others are saved."""
+        row = db.one("SELECT * FROM shows WHERE id=?", (show_id,))
+        if not row:
+            raise HTTPException(404, "No such show")
+        form = await request.form()
+        rows, episodes = rolled_editor_rows(show_id)
+        by_number: dict[tuple, list[int]] = {}
+        for e in episodes:
+            if e["episode"] is not None:
+                by_number.setdefault((e["season"], e["episode"]), []).append(e["id"])
+        known = {e["id"] for e in episodes}
+        errors, typed, saved = {}, {}, 0
+        for r in rows:
+            text = str(form.get(f"covers_{r['id']}", r["spec"])).strip()
+            if text == str(form.get(f"was_{r['id']}", r["spec"])).strip():
+                continue
+            try:
+                ids: list[int] = []
+                for token in rolled_mod.parse_spec(text, r["season"]):
+                    if token[0] == "p":
+                        if token[1] not in known:
+                            raise ValueError(f"p{token[1]} isn't one of this show's episodes")
+                        ids.append(token[1])
+                        continue
+                    hit = by_number.get(token)
+                    if not hit:
+                        raise ValueError(f"this show has no episode {token[1]} in season {token[0]}")
+                    ids += hit
+                if change_covers(r["id"], ids):
+                    saved += 1
+            except ValueError as e:
+                errors[r["id"]], typed[r["id"]] = str(e), text
+        if not errors:
+            return RedirectResponse(f"/admin/shows/{quote(show_id)}/rolled?saved={saved}", 303)
+        rows, episodes = rolled_editor_rows(show_id)
+        return render_rolled(request, row, rows, episodes, errors=errors, typed=typed, saved=saved)
 
     def back_to_show(show_id: str, error: str = "", done: str = "") -> RedirectResponse:
         q = f"?error={quote(error)}" if error else (f"?done={quote(done)}" if done else "")

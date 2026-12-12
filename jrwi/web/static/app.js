@@ -605,3 +605,85 @@ if (tBox && tToggle) {
     if (current >= 0) scrollTo(rows[current]);
   });
 }
+
+// The Rolled editor (Admin > Shows > a show > Just Rolled With It): see what each box will match as you type,
+// take suggestions, and keep to the boxes still to do. The server reads the boxes again when saving.
+document.querySelectorAll("#rolled-editor").forEach((form) => {
+  const data = JSON.parse(document.getElementById("rolled-lookup").textContent);
+  const rows = [...form.querySelectorAll("[data-rolled-row]")];
+  const read = (text, season) => {
+    const found = [];
+    for (const raw of text.trim().split(/[,;\s]+/).filter(Boolean)) {
+      let m = raw.match(/^s(\d{1,2})(?:e(\d{1,3})(?:-(?:s\d{1,2}e)?(\d{1,3}))?)?:?$/i);
+      if (m) {
+        season = +m[1];
+        if (m[2]) for (let n = +m[2]; n <= +(m[3] || m[2]); n++) found.push([season, n]);
+        continue;
+      }
+      if ((m = raw.match(/^p(\d{1,12})$/i))) { found.push(["p", +m[1]]); continue; }
+      m = raw.match(/^#?(\d{1,3})(?:-#?(\d{1,3}))?$/);
+      if (!m || +(m[2] || m[1]) < +m[1] || +(m[2] || m[1]) - +m[1] > 50) return { error: `can't read "${raw}"` };
+      for (let n = +m[1]; n <= +(m[2] || m[1]); n++) found.push([season, n]);
+    }
+    const titles = [];
+    for (const [s, n] of found) {
+      const hit = s === "p" ? (data.posts[`p${n}`] ? [data.posts[`p${n}`]] : null) : data.numbers[`${s}:${n}`];
+      if (!hit) return { error: s === "p" ? `p${n} isn't one of this show's episodes` : `no episode ${n} in season ${s}` };
+      titles.push(...hit);
+    }
+    return { titles };
+  };
+  const saves = form.querySelectorAll("[data-rolled-save]");
+  const refresh = () => {
+    let changed = 0;
+    rows.forEach((row) => {
+      const box = row.querySelector("input[type=text]");
+      const was = row.querySelector("input[type=hidden]").value;
+      const preview = row.querySelector("[data-rolled-preview]");
+      const out = read(box.value, +box.dataset.season);
+      preview.textContent = out.error || (out.titles.length ? out.titles.join(" · ") : (box.value.trim() ? "" : "No episode"));
+      preview.classList.toggle("error", !!out.error);
+      const dirty = box.value.trim() !== was.trim();
+      row.classList.toggle("rolled-dirty", dirty);
+      if (dirty) changed++;
+    });
+    saves.forEach((b) => { b.textContent = changed ? `Save ${changed} change${changed === 1 ? "" : "s"}` : "Save"; });
+  };
+  const filter = () => {
+    const only = form.querySelector("[data-rolled-only]")?.checked;
+    const season = form.querySelector("[data-rolled-season]")?.value || "";
+    rows.forEach((row) => {
+      row.hidden = (only && row.dataset.matched === "1") || (season && row.dataset.season !== season);
+    });
+  };
+  // Enter goes on to the next box shown, for going down the list; the Save buttons save
+  form.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || !e.target.matches("input[type=text]")) return;
+    e.preventDefault();
+    const boxes = rows.filter((r) => !r.hidden).map((r) => r.querySelector("input[type=text]"));
+    const next = boxes[boxes.indexOf(e.target) + 1];
+    if (next) next.focus();
+  });
+  form.addEventListener("input", refresh);
+  form.addEventListener("change", (e) => { if (e.target.matches("[data-rolled-only], [data-rolled-season]")) filter(); });
+  form.addEventListener("click", (e) => {
+    const one = e.target.closest("[data-suggest]");
+    if (one) { one.closest("td").querySelector("input[type=text]").value = one.dataset.suggest; refresh(); return; }
+    if (e.target.closest("[data-rolled-fill]")) {
+      rows.forEach((row) => {
+        const box = row.querySelector("input[type=text]");
+        const pick = row.querySelector("[data-suggest]");
+        if (pick && !box.value.trim() && !row.hidden) box.value = pick.dataset.suggest;
+      });
+      refresh();
+    }
+  });
+  // Leaving with changes not saved asks first
+  let sending = false;
+  form.addEventListener("submit", () => { sending = true; });
+  window.addEventListener("beforeunload", (e) => {
+    if (!sending && form.querySelector(".rolled-dirty")) { e.preventDefault(); e.returnValue = ""; }
+  });
+  refresh();
+  filter();
+});

@@ -1035,7 +1035,7 @@ def test_api_for_the_apps(app, client):
     """Contract v0.17: tags, the feed, Continue watching, Stop, the archive's stats, and the ping saying it has them."""
     from jrwi import CONTRACT, FEATURES
     ping = TestClient(app).get("/api/ping").json()   # needs no token
-    assert ping["contract"] == CONTRACT == "0.35" and set(ping["features"]) == set(FEATURES)
+    assert ping["contract"] == CONTRACT == "0.36" and set(ping["features"]) == set(FEATURES)
     assert {"post_progress", "tags", "continue", "stop", "feed", "stats"} <= set(ping["features"])
 
     # Tags: listed with counts, picked by name whatever the capitals, and found by q
@@ -2112,3 +2112,84 @@ def test_a_link_added_to_an_old_post_downloads_it_again(app):
     assert db.post(post["id"])["refetch"] == "page"
     assert archiver.run_check()["result"] == "ok"
     assert db.post(post["id"])["refetch"] is None
+
+
+def test_rolled_matched_to_episodes(app, client):
+    """0.18.0 (contract v0.36, asked for by the user on 2026-12-12): Just Rolled With It matched to its episodes by
+    hand, on a show's Rolled page, for apps to offer the Rolled when an episode ends."""
+    db = app.state.db
+    web = TestClient(app)
+    if not db.setting("web_password_hash"):
+        web.post("/setup", data={"password": "test-password", "password2": "test-password"})
+    web.post("/login", data={"password": "test-password"})
+    ep135 = client.get("/api/items/288").json()["id"]
+    ep136 = client.get("/api/items/298").json()["id"]
+    rolled = client.get("/api/items/297").json()
+    assert rolled["covers"] == [] and client.get(f"/api/items/{ep136}").json()["rolled"] == []
+    assert "rolled" in client.get("/api/ping").json()["features"]
+
+    page = web.get("/admin/shows/riptide/rolled").text
+    assert "Just Rolled With It | Riptide #136" in page and 'data-suggest="136"' in page
+    assert 'href="/admin/shows/riptide/rolled"' in web.get("/admin/shows/riptide").text
+
+    # A box that can't be read is shown again; the others are saved
+    r = web.post("/admin/shows/riptide/rolled", data={f"covers_{rolled['id']}": "135-136, banana",
+                                                       f"was_{rolled['id']}": ""}, follow_redirects=False)
+    assert r.status_code == 200 and "can&#39;t read" in r.text and "135-136, banana" in r.text
+    assert client.get(f"/api/items/{rolled['id']}").json()["covers"] == []
+    r = web.post("/admin/shows/riptide/rolled", data={f"covers_{rolled['id']}": "999", f"was_{rolled['id']}": ""},
+                 follow_redirects=False)
+    assert r.status_code == 200 and "no episode 999" in r.text
+
+    # One Rolled about two episodes
+    r = web.post("/admin/shows/riptide/rolled", data={f"covers_{rolled['id']}": "135-136", f"was_{rolled['id']}": ""},
+                 follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].endswith("saved=1")
+    assert client.get("/api/posts/297").json()["covers"] == [ep135, ep136]      # any post of the Rolled
+    assert client.get("/api/posts/288").json()["rolled"] == [rolled["id"]]     # any post of the episode
+    assert 'value="135-136"' in web.get("/admin/shows/riptide/rolled").text
+    ev = client.get("/api/events?type=rolled_changed").json()
+    ev = [e for e in (ev["events"] if isinstance(ev, dict) else ev) if e["type"] == "rolled_changed"]
+    assert ev and ev[-1]["data"]["covers"] == [ep135, ep136] and ev[-1]["post_id"] == rolled["id"]
+
+    after = client.get(f"/api/items/{ep135}/after").json()
+    assert [x["id"] for x in after["rolled"]] == [rolled["id"]] and after["rolled"][0]["after_this"] is False
+    assert after["next"]["id"] == ep136                                        # watch it after #136, not #135
+    after = client.get(f"/api/items/{ep136}/after").json()
+    assert after["rolled"][0]["after_this"] is True and "progress" in after["rolled"][0]
+    assert client.get("/api/rolled?show=riptide").json()["links"] == [{"rolled": rolled["id"], "episodes": [ep135, ep136]}]
+    assert client.get("/api/rolled?show=nosuchshow").json()["links"] == []
+    assert "About episodes" in web.get(f"/items/{rolled['id']}").text
+    assert "Just Rolled With It | Riptide #136</a>" in web.get(f"/items/{ep135}").text
+
+    # The same again changes nothing and records nothing
+    n = db.one("SELECT COUNT(*) AS n FROM events WHERE type='rolled_changed'")["n"]
+    r = web.post("/admin/shows/riptide/rolled", data={f"covers_{rolled['id']}": "S1 135, 136", f"was_{rolled['id']}": ""},
+                 follow_redirects=False)
+    assert r.headers["location"].endswith("saved=0")
+    assert db.one("SELECT COUNT(*) AS n FROM events WHERE type='rolled_changed'")["n"] == n
+
+    # The API sets them too
+    assert client.put(f"/api/items/{rolled['id']}/covers", json={"episodes": ["x"]}).status_code == 400
+    assert client.put(f"/api/items/{rolled['id']}/covers", json={"episodes": [rolled["id"]]}).status_code == 400
+    assert client.put(f"/api/items/{rolled['id']}/covers", json={"episodes": [298]}).json()["covers"] == [ep136]
+    assert client.get(f"/api/items/{ep135}/after").json()["rolled"] == []
+    assert client.put(f"/api/items/{rolled['id']}/covers", json={"episodes": []}).json()["covers"] == []
+    assert client.get("/api/rolled").json()["links"] == []
+
+
+def test_rolled_suggestions_and_boxes():
+    from jrwi import rolled as R
+    assert R.numbers_in("Just Rolled With It | Riptide #136 (AUDIO ONLY)") == [136]
+    assert R.numbers_in("Just Rolled With It | Empty Graves [CASE FILE 1 & 2]") == [1, 2]
+    assert R.numbers_in("Just Rolled With It | Riptide #23 and #24") == [23, 24]
+    assert R.numbers_in("Just Rolled With It | Season 2 #13-15") == [13, 14, 15]
+    assert R.parse_spec("S2 3-4, S1 9 p55", 1) == [(2, 3), (2, 4), (1, 9), ("p", 55)]
+    with pytest.raises(ValueError):
+        R.parse_spec("3-1", 1)
+    eps = [{"id": 10 + n, "title": f"#{n}", "season": 1, "episode": n, "date": f"2026-01-{n:02d}"} for n in range(1, 8)]
+    eps.append({"id": 30, "title": "#5 again", "season": 1, "episode": 5, "date": "2026-01-20"})
+    assert R.suggest({"title": "JRWI | Show #2 and #3", "season": 1, "date": "2026-01-04"}, eps, None) == [12, 13]
+    assert R.suggest({"title": "JRWI | Show #5", "season": 1, "date": "2026-01-06"}, eps, None) == [15]   # the #5 out before it
+    assert R.suggest({"title": "JRWI | Show", "season": 1, "date": "2026-01-07"}, eps, "2026-01-04") == [15, 16, 17]
+    assert R.suggest({"title": "JRWI | Show #99", "season": 1, "date": "2026-01-02"}, eps, None) == [11, 12]

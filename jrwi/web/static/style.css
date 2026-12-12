@@ -640,3 +640,13 @@ ol.steps { padding-left: 1.2rem; } ol.steps li { margin: .45rem 0; } ol.steps co
 /* Lines placed as a coloured figure on the admin pages (placed_colour in transcripts.py sets the colours) */
 .rating { display: inline-block; min-width: 2.9em; padding: .05rem .35rem; border-radius: var(--radius); text-align: center;
   font-weight: 700; font-size: .78rem; line-height: 1.35; font-variant-numeric: tabular-nums; vertical-align: .05em; }
+
+/* The Rolled editor (0.18.0) */
+.rolled-tools { display: flex; flex-wrap: wrap; gap: .8rem 1.4rem; align-items: center; position: sticky; top: .5rem; z-index: 5; }
+.rolled-tools button[type=submit] { margin-left: auto; }
+.rolled-only { display: flex; align-items: center; gap: .45rem; margin: 0; font-size: .92rem; }
+.rolled-only select { width: auto; }
+.rolled-table td:first-child { width: 45%; }
+.rolled-table input[type=text] { margin: 0 0 .3rem; }
+.rolled-table tr.rolled-dirty td { background: rgba(255, 255, 255, .04); }
+.rolled-table tr.rolled-err td { background: rgba(220, 80, 80, .08); }

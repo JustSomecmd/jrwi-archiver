@@ -71,6 +71,10 @@
       {% if item.duration %}<span>{{ human_duration(item.duration) }}</span>{% endif %}
     </div>
     <h1>{{ item.title }}</h1>
+    {% if rolled %}<p class="muted small">{{ icon('video') }} Just Rolled With It:
+      {% for r in rolled %}<a href="/items/{{ r.id }}">{{ r.title }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+    {% if covered %}<p class="muted small">About {{ 'episodes' if covered | length > 1 else 'the episode' }}:
+      {% for r in covered %}<a href="/items/{{ r.id }}">{{ r.title }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
     <div class="rich">{{ item.body_html | safe }}</div>
     {% if item.images %}
       <div class="gallery">{% for i in item.images %}<a href="{{ i.url }}" class="fit" data-avg data-lightbox="g{{ item.id }}"><img loading="lazy" src="{{ i.url }}" alt=""></a>{% endfor %}</div>

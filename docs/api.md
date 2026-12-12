@@ -1,4 +1,4 @@
-# JRWI archiver API (contract v0.35)
+# JRWI archiver API (contract v0.36)
 
 This is the same text as the contract part of the integration docs in the user's "Multimedia Server" project, `claude/jrwi-archiver-integration-contract.md`; the index, `claude/jrwi-archiver-integration.md`, lists the other parts. Everything in it is in the service since 0.12.0.
 
@@ -36,7 +36,8 @@ This is the same text as the contract part of the integration docs in the user's
 - **v0.33:** the archiver's part of the media coordinator's phase 0 (`claude/coordinator-plan.md`). Events gain `id`, and `GET /api/events?after=<id>` gives the events after one, which misses none made in the same second as it (see Events). Progress saves take `device` and `player`, and give them back (see Progress). The YouTube post of an episode whose archived video is kept takes and gives positions in the YouTube video's own timeline, once the gap between the two has been measured, as its transcript does since v0.27. `GET /api/items/{postId}/next` gives the item after an item in its show's tab. `GET /api/stats` gains `shows`, items per show and tab with how many were started and watched. A second API token, for the coordinator, made and taken back on the Settings page. Feature names `event_ids`, `save_device`, `youtube_progress`, `next`, `show_counts` and `coordinator_token`. In the service since 0.15.0.
 - **v0.34:** the archiver's part of the media coordinator's phase 1. `GET /api/stream`, server-sent events: the archiver's events as they're recorded, each with its `id` (and `Last-Event-ID` to carry on from one), then progress saves and the status of checks and background work as they come (see The stream). `POST /api/tubearchivist/seen`: TubeArchivist has these videos, new or changed, so the archiver looks at them now rather than at its next check (see TubeArchivist's new videos). New event types: `files_changed` (what the archiver changed in Jellyfin's folder, for the coordinator to pass to Jellyfin), `transcript_changed`, and `job_waiting`, `job_claimed`, `job_released` and `job_timed` for computers hearing episodes; events gain `data` (see Event). Feature names `stream`, `ta_seen`, `files_changed`, `transcript_events` and `job_events`. In the service since 0.16.0.
 - **v0.35:** the archiver's part of the media coordinator's phase 3. `GET /api/progress?since=<time>` gives every episode whose progress was saved at or after a time, with its place in every version's own timeline, for the coordinator to catch up after a restart or a dropped stream (see Progress). Feature name `progress_since`. In the service since 0.17.0.
-- **Compatibility:** apps treat a missing `sync` as an offset of 0, and a missing part `duration` as unknown. A v0.1 server still works, with positions shared at the same timestamp. A missing `season` means season 1. A missing `tabs` means just `tab`; a missing `image` means `banner`, then `poster`. A missing `seasons` means one season; a missing `places` means only `show` with `tabs`. A missing `handed_over` or `removed_from_site` means no. Before 0.9.0 the files endpoints answer `404`; apps then use the item's `images`, `attachments` and `documents`. A missing `step` or `progress.unit` means apps show `phase` and `done` of `total`, as before. A ping without `features` (before 0.9.7) means none of v0.17's endpoints are there, and `tag` would be ignored. A missing `author.id` means it isn't known. A missing `published_at` or `folder` means `null`. A ping without `reparse` or `podcast` (before 0.10.1) means those endpoints aren't there. A ping without `watched` (before 0.11.0) means a save without `finished` counts as `finished: false`, so apps keep their own rule there. A missing `transcript` means no transcript; a missing `background` means nothing runs in the background. A ping without `transcript_claims` (before 0.14.10) means jobs can't be claimed and have no `claimed`; without `transcript_program`, the PC program is only on Admin > Transcripts, behind the web app's password. A missing `shift` means 0. A missing `update` means it isn't known whether a newer version is out. A missing `sound_changed` means `timed` with `timed_with` `null`, as before v0.32. A ping without `event_ids` (before 0.15.0) means events have no `id` and `after` is ignored; without `save_device`, saves have no `device` or `player`; without `youtube_progress`, a kept video's YouTube post takes positions in the archived video's timeline; without `next` or `show_counts`, those aren't there. A ping without `stream` (before 0.16.0) means there's no stream, and apps ask `GET /api/events` and `GET /api/status` as before; without `ta_seen`, the archiver learns of TubeArchivist's videos at its checks; without `files_changed`, `transcript_events` or `job_events`, those events aren't made. A missing `data` means the event carries nothing beyond its post and message. A ping without `progress_since` (before 0.17.0) means `GET /api/progress` without a post ID isn't there. Apps ignore event types they don't know.
+- **v0.36:** Just Rolled With It matched to its episodes (asked for by the user on 2026-12-12). Items and posts gain `rolled`, the Rolled items about an episode, and `covers`, the episodes a Rolled item is about (see Item). `GET /api/items/{postId}/after` gives an episode's Rolled and the next episode at once, for asking "Watch the Rolled, or go on?" when it ends (see Just Rolled With It); `GET /api/rolled` lists every match; `PUT /api/items/{postId}/covers` sets a Rolled's episodes, as the admin page's Rolled editor does. The event `rolled_changed`. Feature name `rolled`. In the service since 0.18.0.
+- **Compatibility:** apps treat a missing `sync` as an offset of 0, and a missing part `duration` as unknown. A v0.1 server still works, with positions shared at the same timestamp. A missing `season` means season 1. A missing `tabs` means just `tab`; a missing `image` means `banner`, then `poster`. A missing `seasons` means one season; a missing `places` means only `show` with `tabs`. A missing `handed_over` or `removed_from_site` means no. Before 0.9.0 the files endpoints answer `404`; apps then use the item's `images`, `attachments` and `documents`. A missing `step` or `progress.unit` means apps show `phase` and `done` of `total`, as before. A ping without `features` (before 0.9.7) means none of v0.17's endpoints are there, and `tag` would be ignored. A missing `author.id` means it isn't known. A missing `published_at` or `folder` means `null`. A ping without `reparse` or `podcast` (before 0.10.1) means those endpoints aren't there. A ping without `watched` (before 0.11.0) means a save without `finished` counts as `finished: false`, so apps keep their own rule there. A missing `transcript` means no transcript; a missing `background` means nothing runs in the background. A ping without `transcript_claims` (before 0.14.10) means jobs can't be claimed and have no `claimed`; without `transcript_program`, the PC program is only on Admin > Transcripts, behind the web app's password. A missing `shift` means 0. A missing `update` means it isn't known whether a newer version is out. A missing `sound_changed` means `timed` with `timed_with` `null`, as before v0.32. A ping without `event_ids` (before 0.15.0) means events have no `id` and `after` is ignored; without `save_device`, saves have no `device` or `player`; without `youtube_progress`, a kept video's YouTube post takes positions in the archived video's timeline; without `next` or `show_counts`, those aren't there. A ping without `stream` (before 0.16.0) means there's no stream, and apps ask `GET /api/events` and `GET /api/status` as before; without `ta_seen`, the archiver learns of TubeArchivist's videos at its checks; without `files_changed`, `transcript_events` or `job_events`, those events aren't made. A missing `data` means the event carries nothing beyond its post and message. A ping without `progress_since` (before 0.17.0) means `GET /api/progress` without a post ID isn't there. A ping without `rolled` (before 0.18.0) means no Rolled is matched to an episode: a missing `rolled` or `covers` means `[]`, and `/after` isn't there. Apps ignore event types they don't know.
 
 **General rules**
 - **Auth:** every request needs `Authorization: Token <key>` (or `Bearer <key>`). The token is on the web app's Settings page. Players that can't set headers can add `?token=<key>` to the address instead. Since v0.33 the Settings page can also make a second token, for the media coordinator, which works the same and can be made new or taken back without changing the apps' token.
@@ -50,7 +51,7 @@ This is the same text as the contract part of the integration docs in the user's
 
 | Method and path | What it does |
 |---|---|
-| `GET /api/ping` | `{"name": "jrwi-archiver", "version": "0.17.1", "contract": "0.35", "features": [...]}` (Ping, below). Needs no token. |
+| `GET /api/ping` | `{"name": "jrwi-archiver", "version": "0.18.0", "contract": "0.36", "features": [...]}` (Ping, below). Needs no token. |
 | `GET /api/status` | Archiver state (below) |
 | `POST /api/check` | Starts a check. `?full=true` reads the whole feed. `202` when started, `409` if one is running. |
 | `POST /api/reparse` | (v0.20) Re-reads the saved pages with the current parsers, as the admin page's Re-read saved pages does: `202` with `{"started": true}`, or `409` when a check or a re-read is running. It runs as its own job, with `step` `reparse` in the status, and `POST /api/stop` stops it. |
@@ -68,6 +69,9 @@ This is the same text as the contract part of the integration docs in the user's
 | `GET /api/tags` | (v0.17) `[{"name": "RIPTIDE", "count": 312}, ...]`: the site's tags on posts in the user's tier, by name (Tags, below) |
 | `GET /api/items/{postId}` | Full item. Either post ID of a video/audio pair works. |
 | `GET /api/items/{postId}/next?show=&tab=&kind=` | (v0.33) The item after this one in a show's tab (Next, below), or `null` after the last |
+| `GET /api/items/{postId}/after?kind=` | (v0.36) An episode's Just Rolled With It and the next episode, for when it ends (Just Rolled With It, below) |
+| `PUT /api/items/{postId}/covers` | (v0.36) Body `{"episodes": [postIds]}`: which episodes a Just Rolled With It item is about |
+| `GET /api/rolled?show=` | (v0.36) Every Just Rolled With It item matched to episodes (Just Rolled With It, below) |
 | `GET /api/items/{postId}/comments?page=` | Threaded comments from every version of the item, paged by top-level comment. Each says which post it's on (`post_id`). |
 | `GET /api/items/{postId}/files` | (v0.15) `{"item_id": 300, "files": [...]}`: every file of all the item's versions (File, below) |
 | `GET /api/posts?q=&show=&tab=&tag=&order=desc` | (v0.7) Paged single posts, every version listed on its own. Same filters as items. Since v0.17 each has its `progress`. |
@@ -101,16 +105,16 @@ Item lists leave out posts above the user's tier. Add `include_locked=true` to i
 **Ping (v0.17):** what the archiver has, so apps can ask for only that, once per session:
 
 ```json
-{"name": "jrwi-archiver", "version": "0.17.1", "contract": "0.35",
+{"name": "jrwi-archiver", "version": "0.18.0", "contract": "0.36",
  "features": ["post_progress", "tags", "continue", "stop", "feed", "stats", "reparse", "podcast", "watched",
               "transcript", "transcript_jobs", "transcript_claims", "transcript_program", "event_ids", "save_device",
               "youtube_progress", "next", "show_counts", "coordinator_token", "stream", "ta_seen", "job_events",
-              "transcript_events", "files_changed", "progress_since"],
+              "transcript_events", "files_changed", "progress_since", "rolled"],
  "watched_left": 120.0, "pc_program": "1.4"}
 ```
 
 - **`contract`:** the version of this contract the archiver follows.
-- **`features`:** a name for each optional part it has: `post_progress` (`progress` on posts), `tags` (`GET /api/tags` and `tag`), `continue` (`GET /api/continue`), `stop` (`POST /api/stop`), `feed` (`GET /api/feed`), `stats` (`GET /api/stats`), since v0.20 `reparse` (`POST /api/reparse`) and `podcast` (`GET /api/podcast` and `POST /api/podcast/read`), since v0.22 `watched` (the archiver marks episodes watched, below), since v0.23 `transcript` (`GET /api/transcript`), since v0.24 `transcript_jobs` (hearing on another computer), and since v0.28 `transcript_claims` (claims on jobs) and `transcript_program` (`GET /api/transcripts/program`), and since v0.33 `event_ids` (`id` and `after` on events), `save_device` (`device` and `player` on progress), `youtube_progress` (a kept video's YouTube post in its own timeline), `next` (`GET /api/items/{postId}/next`), `show_counts` (`shows` in the stats) and `coordinator_token` (a second token), and since v0.34 `stream` (`GET /api/stream`), `ta_seen` (`POST /api/tubearchivist/seen`), `files_changed`, `transcript_events` and `job_events` (those events), and since v0.35 `progress_since` (`GET /api/progress?since=`). Later optional parts get names of their own, and apps ignore names they don't know.
+- **`features`:** a name for each optional part it has: `post_progress` (`progress` on posts), `tags` (`GET /api/tags` and `tag`), `continue` (`GET /api/continue`), `stop` (`POST /api/stop`), `feed` (`GET /api/feed`), `stats` (`GET /api/stats`), since v0.20 `reparse` (`POST /api/reparse`) and `podcast` (`GET /api/podcast` and `POST /api/podcast/read`), since v0.22 `watched` (the archiver marks episodes watched, below), since v0.23 `transcript` (`GET /api/transcript`), since v0.24 `transcript_jobs` (hearing on another computer), and since v0.28 `transcript_claims` (claims on jobs) and `transcript_program` (`GET /api/transcripts/program`), and since v0.33 `event_ids` (`id` and `after` on events), `save_device` (`device` and `player` on progress), `youtube_progress` (a kept video's YouTube post in its own timeline), `next` (`GET /api/items/{postId}/next`), `show_counts` (`shows` in the stats) and `coordinator_token` (a second token), and since v0.34 `stream` (`GET /api/stream`), `ta_seen` (`POST /api/tubearchivist/seen`), `files_changed`, `transcript_events` and `job_events` (those events), and since v0.35 `progress_since` (`GET /api/progress?since=`), and since v0.36 `rolled` (Just Rolled With It matched to episodes). Later optional parts get names of their own, and apps ignore names they don't know.
 - **`watched_left` (v0.22):** how many seconds before the end of a version an episode counts as watched, from the archiver's Settings (2 minutes unless changed; 0 means at the very end). See Progress.
 - **`pc_program` (v0.28):** the version of the PC program this archiver hands out, such as `"1.4"`.
 
@@ -118,6 +122,23 @@ Item lists leave out posts above the user's tier. Add `include_locked=true` to i
 - **Another place:** `show` and `tab` pick another show's tab the item is placed in (its `places`); by default its own `show` and main `tab`. An item that isn't in the tab asked for gets `404`.
 - **`kind=video`** (or `audio`) skips items without one, so a player goes to the next thing it can play.
 - **Locked items** are skipped unless `include_locked=true`, as in the lists.
+
+**Just Rolled With It (v0.36):** which episodes each Just Rolled With It is about, matched by the user on the admin page (a show's page, then "Match Just Rolled With It to episodes"), so an app can offer an episode's Rolled when it ends. One Rolled can be about several episodes, such as "Empty Graves [CASE FILE 1 & 2]", and an episode can have more than one Rolled. Nothing is matched until the user does it; the editor only suggests.
+- **On items and posts:** `rolled`, the IDs of the Rolled items about the episode, oldest first, and `covers`, the IDs of the episodes a Rolled item is about, in episode order. Both are `[]` when there's none, and are the same on every version of the item.
+- **`GET /api/items/{postId}/after`:** what can follow an episode, in one request:
+
+```json
+{"item_id": 300,
+ "rolled": [{ /* Item (in lists), with its progress */ "id": 297, "covers": [289, 300], "after_this": true }],
+ "next": { /* Item, or null */ }}
+```
+
+  - **`rolled`:** the episode's Rolled items, as in lists, with `progress`. `after_this` is `true` when this episode is the last the Rolled is about, so the Rolled is meant to be watched now; for a Rolled about #13 to #15, it's `true` after #15 and `false` after #13 and #14, where an app goes on to the next episode without asking. Locked and gone Rolled are left out unless `include_locked=true`.
+  - **`next`:** the next episode in the show's Episodes that has a video or audio, as `GET /api/items/{postId}/next?tab=episodes` gives it (with `kind` passed on), skipping posts that only carry an episode's number, such as an art scene; `null` after the last, or when the item isn't an episode.
+  - An app asks when an episode ends: "Watch Just Rolled With It, or go on to #136?", with the Rolled whose `after_this` is `true`.
+- **`GET /api/rolled?show=riptide`:** every match, `{"links": [{"rolled": 297, "episodes": [289, 300]}]}`, oldest Rolled first, for an app that keeps them. `show` keeps the matches with the Rolled or one of its episodes in that show.
+- **`PUT /api/items/{postId}/covers`** with `{"episodes": [289, 298]}`: makes a Rolled item about exactly these episodes, any post of each; `[]` clears them. It answers `{"item_id": 297, "covers": [289, 300]}`; `400` for anything but up to 100 post IDs, a post that doesn't exist, or the Rolled itself.
+- **`rolled_changed`:** the event recorded when a Rolled's episodes change, by the editor or the API (see Event).
 
 **The stream (v0.34):** `GET /api/stream` is a server-sent events stream (`text/event-stream`), for the media coordinator and for apps while they run, in place of asking `GET /api/events` and `GET /api/status` again and again.
 
@@ -246,7 +267,7 @@ Locked posts are left out unless `include_locked=true`. A page holds up to 50 po
  "timed_with": "small.en", "found": 0.794, "source": "server", "heard_with": ["small.en"], "sound_changed": false,
  "sound": {"post_id": 298, "timeline": "audio", "size": 187654321, "duration": 11695.0, "url": "/api/audio/298",
            "name": "Through the Fire.m4a", "source": "archive"},
- "hotwords": null, "archiver": "0.17.1", "program": "1.4", "claimed": null,
+ "hotwords": null, "archiver": "0.18.0", "program": "1.4", "claimed": null,
  "hearing": {"chunk": 600.0, "overlap": 10.0, "language": "en", "beam_size": 1, "word_timestamps": true,
              "vad_filter": true, "condition_on_previous_text": false}}
 ```
@@ -362,7 +383,7 @@ Locked posts are left out unless `include_locked=true`. A page holds up to 50 po
  "sync": {"offset": -17.2, "checked": true},
  "progress": {"post_id": 300, "position": 1234.5, "duration": 11712, "finished": false,
               "updated_at": "2026-11-21T00:12:00+00:00"},
- "comment_count": 12, "like_count": 469, "locked": false, "archived": true}
+ "comment_count": 12, "like_count": 469, "locked": false, "archived": true, "rolled": [297], "covers": []}
 ```
 
 **Fields**
@@ -375,6 +396,7 @@ Locked posts are left out unless `include_locked=true`. A page holds up to 50 po
 - **`date`:** the site only shows a date, so the time is midnight UTC. A post the site shows only by its age ("22h ago", as it does for the last day's posts) has the day that age counts back to from when the archiver downloaded it, and one whose date line can't be read the day it was downloaded, until the site shows its date, which then takes its place (since 0.14.16; 0.14.13 did the same for a time of day, "4:00 AM"; before, such a post had no date and sorted last).
 - **`published_at` (v0.19):** when it came out, to the second, from the site's private podcast feed once it's set up in the archiver's Settings, or `null`. The feed only lists audio posts, so an item has its audio version's time when its main post has none of its own. `date` stays the site's date, and lists stay in the site's order; apps can show the time of day next to the date.
 - **`transcript` (v0.23):** whether `GET /api/transcript/{id}` has lines for the item (see Transcripts).
+- **`rolled` and `covers` (v0.36):** for an episode, the IDs of the Just Rolled With It items about it; for a Just Rolled With It item, the IDs of the episodes it's about, in episode order; `[]` otherwise (see Just Rolled With It).
 
 **`video` takes one of two shapes, or is `null`:**
 - **Archived file:** `{post_id, jellyfin_path, url, height, size, duration}`. `jellyfin_path` is the path as the archiver sees it. Match Jellyfin items on the `[jrwi-<post id>]` tag in the file name, not on the full path.
@@ -439,6 +461,7 @@ A single post, never merged with its other versions. It has the same fields as a
 - **`handed_over` (v0.15):** for a members-only post whose video was deleted because TubeArchivist has it: `{"at": "...", "youtube_id": "...", "youtube_url": "...", "post_id": 286882}`, where `post_id` is the post with the YouTube version. Its `video` is then `null`. Otherwise `null`.
 - **`progress` (v0.17):** on a post with a video or audio, and on a handed-over one: the same object `GET /api/progress/{postId}` gives for the post's own `id`, so `position` is in this post's timeline, or `null` when the episode was never played. The archive keeps one record per episode (decisions 8 and 9), so every version shows the same moment, each in its own timeline. `null` on posts without either. In `/api/posts`, `/api/posts/{postId}` and `/api/feed`.
 - **`transcript` (v0.23):** as on items: whether the item this post is in has a transcript.
+- **`rolled` and `covers` (v0.36):** as on items, for the item this post is in.
 
 ### File (v0.15)
 
@@ -512,8 +535,9 @@ A single post, never merged with its other versions. It has the same fields as a
 ```
 
 - **`id` (v0.33):** rises with each event. `GET /api/events?after=<id>` gives the events after it, oldest first, up to 1,000 at a time, so a reader keeps the last `id` it saw and asks again with it until the answer is empty. `since` compares times kept to the second, so a reader that passes the last event's `at` can miss another made in the same second; `after` can't.
-- **`type`:** one of `new_item`, `video_handed_over` (v0.15), `check_failed` or `login_failed`, and since v0.34 `files_changed`, `transcript_changed`, `job_waiting`, `job_claimed`, `job_released` and `job_timed`. Apps ignore types they don't know.
+- **`type`:** one of `new_item`, `video_handed_over` (v0.15), `check_failed` or `login_failed`, and since v0.34 `files_changed`, `transcript_changed`, `job_waiting`, `job_claimed`, `job_released` and `job_timed`, and since v0.36 `rolled_changed`. Apps ignore types they don't know.
 - **`data` (v0.34):** what the event carries beyond its post and message, on the types below; missing on the others.
+- **`rolled_changed` (v0.36):** a Just Rolled With It item's episodes changed: `{"item_id": 297, "covers": [289, 300], "before": []}`. `post_id` is the Rolled item. Apps that keep the matches read `covers`, and the episodes in `before` and `covers` have a new `rolled`.
 - **`new_item`:** sent once per item, when it has finished archiving.
 - **`video_handed_over` (v0.15):** an item's archived video was deleted because TubeArchivist has it (decision 15). `post_id` is the item's `id`; `message` names the YouTube ID. Apps holding that item can load it again.
 - **`files_changed` (v0.34):** files the archiver created, changed or deleted in Jellyfin's folder, gathered while a check, a re-read or a hand-over ran: `{"all": false, "count": 2, "paths": [{"path": "Riptide/Season 01/Riptide - S01E136 - Through the Fire [jrwi-300].mp4", "change": "created"}, {"path": "Riptide", "change": "modified"}]}`. `path` is relative to Jellyfin's folder (the archiver's `/jrwi/videos`); a folder stands for its show's `tvshow.nfo` and art. `change` is `created`, `modified` (a video's `.nfo` was rewritten, or it was moved away and back) or `deleted`. Past 500 paths, `all` is `true` and `paths` empty: the whole folder changed. `post_id` is `null`. The media coordinator maps the paths to Jellyfin's own mount and passes them to Jellyfin's `POST /Library/Media/Updated`; until it does, Jellyfin's own scan finds them.

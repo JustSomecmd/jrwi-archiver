@@ -10,6 +10,7 @@ from bs4 import BeautifulSoup
 from bs4.element import PreformattedString
 
 from ..config import Paths
+from .. import rolled as rolled_mod
 from ..db import Db
 from ..organize import TAB_NAMES, TABS, is_audio_post
 from ..site.parse import url_key
@@ -187,6 +188,9 @@ class Serializer:
             "locked": bool(primary["locked"]) or primary["status"] == "locked",
             "archived": primary["status"] in ("complete", "partial"),
             "transcript": self.has_transcript(primary["id"]),
+            # Just Rolled With It, matched by hand (v0.36): an episode's Rolled items, and the episodes a Rolled is about
+            "rolled": rolled_mod.rolled_for(self.db, primary["id"]),
+            "covers": rolled_mod.covers(self.db, primary["id"]),
         }
 
     def has_transcript(self, item_id: int) -> bool:

@@ -107,6 +107,12 @@ CREATE TABLE IF NOT EXISTS ta_videos (
     youtube_id TEXT PRIMARY KEY, channel_id TEXT, title TEXT, published TEXT, duration REAL, size INTEGER, seen_at TEXT
 );
 
+-- Which episodes each Just Rolled With It post is about, matched by hand (0.18.0, contract v0.36): see rolled.py
+CREATE TABLE IF NOT EXISTS rolled_links (
+    rolled_post INTEGER, episode_post INTEGER, at TEXT, PRIMARY KEY (rolled_post, episode_post)
+);
+CREATE INDEX IF NOT EXISTS rolled_links_episode ON rolled_links (episode_post);
+
 CREATE TABLE IF NOT EXISTS runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT, started TEXT, finished TEXT, result TEXT, message TEXT,
     new_items INTEGER DEFAULT 0, archived INTEGER DEFAULT 0

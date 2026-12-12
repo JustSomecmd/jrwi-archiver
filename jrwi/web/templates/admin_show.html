@@ -9,6 +9,7 @@
 {% block content %}
 <a class="back" href="/admin/shows">&lsaquo; Shows</a>
 <h1>{{ show.name }}</h1>
+<p><a class="btn ghost small" href="/admin/shows/{{ show.id }}/rolled">Match Just Rolled With It to episodes</a></p>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 {% if done == 'on' %}<p class="ok">Override on. This picture stays until you turn the override off.</p>
 {% elif done == 'off' %}<p class="ok">Override off. The picture is automatic again.</p>

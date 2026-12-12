@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% set active = 'admin' %}
+{% block title %}Rolled · {{ show.name }} · JRWI archive{% endblock %}
+{% block content %}
+<a class="back" href="/admin/shows/{{ show.id }}">&lsaquo; {{ show.name }}</a>
+<h1>Just Rolled With It: {{ show.name }}</h1>
+<p class="muted">Type which episodes each Rolled is about, then save them all at once. Apps use this to ask, when an
+  episode ends, whether to watch its Rolled or go on to the next episode. A Rolled about several episodes is offered
+  after the last of them.</p>
+<p class="muted small">Write episode numbers: <code>13</code>, <code>13-15</code> or <code>13, 15</code>. Numbers are in the
+  Rolled's own season unless you write another first: <code>S2 3-4</code>, or <code>S1 9, S2 1</code> across two.
+  <code>p12345</code> is an episode by its post number. Leave a box empty for a Rolled about no episode. Under each box
+  you see the episodes it will be matched to. Tab or Enter goes to the next box.</p>
+{% if saved is not none %}<p class="ok">Saved {{ saved }} Rolled{% if errors %}; the ones marked below weren't saved{% endif %}.</p>{% endif %}
+{% if errors %}<p class="error">{{ errors | length }} box{{ 'es' if errors | length != 1 }} couldn't be read. What you typed is still in them.</p>{% endif %}
+{% if not rows %}
+<div class="panel"><p class="muted">This show has no Just Rolled With It posts.</p></div>
+{% else %}
+<form method="post" action="/admin/shows/{{ show.id }}/rolled" id="rolled-editor">
+<script type="application/json" id="rolled-lookup">{{ {"numbers": lookup, "posts": posts} | tojson }}</script>
+<div class="panel rolled-tools">
+  <button type="button" class="btn ghost" data-rolled-fill>Take every suggestion for an empty box</button>
+  <label class="rolled-only"><input type="checkbox" data-rolled-only> Only show the {{ unmatched }} not matched yet</label>
+  {% if seasons | length > 1 %}<label class="rolled-only">Season
+    <select data-rolled-season><option value="">All</option>{% for s in seasons %}<option value="{{ s }}">{{ s }}</option>{% endfor %}</select></label>{% endif %}
+  <button type="submit" data-rolled-save>Save</button>
+</div>
+<div class="panel"><table class="rolled-table">
+  <tr><th>Rolled</th><th>About episodes</th></tr>
+  {% for r in rows %}
+  {% set err = errors.get(r.id) %}
+  <tr data-rolled-row data-season="{{ r.season }}" data-matched="{{ 1 if r.covers else 0 }}"{% if err %} class="rolled-err"{% endif %}>
+    <td><a href="/items/{{ r.id }}">{{ r.title }}</a>
+      <div class="muted small">{{ r.date }}{% if seasons | length > 1 %} · season {{ r.season }}{% endif %}{% if r.locked %} · above your tier{% endif %}</div></td>
+    <td>
+      <input type="text" name="covers_{{ r.id }}" value="{{ typed.get(r.id, r.spec) }}" data-season="{{ r.season }}"
+             placeholder="{{ r.suggest or 'episode numbers' }}" autocomplete="off" aria-label="Episodes {{ r.title }} is about">
+      <input type="hidden" name="was_{{ r.id }}" value="{{ r.spec }}">
+      {% if r.suggest and r.suggest != r.spec %}<button type="button" class="btn ghost small" tabindex="-1" data-suggest="{{ r.suggest }}">Suggested: {{ r.suggest }}</button>{% endif %}
+      {% if err %}<div class="error small">{{ err }}</div>{% endif %}
+      <div class="muted small" data-rolled-preview>{% if r.cover_titles %}{{ r.cover_titles | join(' · ') }}{% endif %}</div>
+    </td></tr>
+  {% endfor %}
+</table></div>
+<p><button type="submit" data-rolled-save>Save</button></p>
+</form>
+{% endif %}
+{% endblock %}

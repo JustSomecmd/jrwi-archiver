@@ -124,6 +124,10 @@ When an episode times badly, **Debug data** on its admin page downloads what the
 
 On a graphics card it hears in batches of 16 (`--batch`); on a processor, several ten-minute pieces at once (`--workers`, with `--threads` each), which the pieces allow as each is heard on its own. The episode's sound is downloaded to `jrwi_hear_cache` and deleted once sent (`--keep` keeps it).
 
+### Just Rolled With It and its episodes
+
+Since 0.18.0 you can say which episodes each Just Rolled With It is about, so apps can ask when an episode ends whether to watch its Rolled or go on to the next episode. Open **Admin > Shows**, then **Rolled** next to a show (or **Match Just Rolled With It to episodes** on the show's page). Every Rolled of the show is listed with a box: type the episode numbers it's about (`136`, `13-15`, `13, 15`, or `S2 3-4` for another season), and the episodes it will match show under the box as you type. Tab or Enter goes to the next box, and **Save** saves every box you changed. Each Rolled has a suggestion, from the numbers in its title or else the episodes that came out since the Rolled before it: click it to take it, or **Take every suggestion for an empty box** to fill the rest in one go and then correct the odd one. **Only show the ones not matched yet** keeps to what's left. Nothing is matched until you save; the API has the matches as `rolled` and `covers` on items, and `GET /api/items/{id}/after`.
+
 ## What you'll find in the folders
 
 ```
