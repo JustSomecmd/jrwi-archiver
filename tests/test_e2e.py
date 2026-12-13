@@ -1035,7 +1035,7 @@ def test_api_for_the_apps(app, client):
     """Contract v0.17: tags, the feed, Continue watching, Stop, the archive's stats, and the ping saying it has them."""
     from jrwi import CONTRACT, FEATURES
     ping = TestClient(app).get("/api/ping").json()   # needs no token
-    assert ping["contract"] == CONTRACT == "0.37" and set(ping["features"]) == set(FEATURES)
+    assert ping["contract"] == CONTRACT == "0.38" and set(ping["features"]) == set(FEATURES)
     assert {"post_progress", "tags", "continue", "stop", "feed", "stats"} <= set(ping["features"])
 
     # Tags: listed with counts, picked by name whatever the capitals, and found by q
@@ -2300,3 +2300,66 @@ def test_show_picture_for_audio_players(app, client):
     assert client.get("/api/items/298").json()["audio"]["image"] == own
     assert web.post(f"/admin/shows/{show}/audio-art", data={"choice": "/files/nothing.png"},
                     follow_redirects=False).headers["location"].find("error=") > 0
+
+
+def test_up_next(app, client):
+    """0.20.0 (contract v0.38, the Tubedroid chat's suggestion 14, with the rules the user picked on 2026-12-13)."""
+    db = app.state.db
+    web = TestClient(app)
+    if not db.setting("web_password_hash"):
+        web.post("/setup", data={"password": "test-password", "password2": "test-password"})
+    web.post("/login", data={"password": "test-password"})
+    saved = db.q("SELECT * FROM progress")
+    db.x("DELETE FROM progress")
+    db.x("DELETE FROM rolled_links")
+    try:
+        ep135 = client.get("/api/items/288").json()
+        ep136 = client.get("/api/items/298").json()
+        rolled = client.get("/api/items/297").json()["id"]
+        assert client.get("/api/up-next").json() == {"items": []}            # nothing finished yet
+        assert "up_next" in client.get("/api/ping").json()["features"]
+
+        # Finished #135, last heard as audio: #136 is next, as audio
+        client.put(f"/api/progress/{ep135['audio']['post_id']}", json={"position": 10, "duration": 10, "finished": True})
+        got = client.get("/api/up-next").json()["items"]
+        assert [(e["show"], e["reason"], e["item"]["id"], e["after"]) for e in got] == [("riptide", "next", ep136["id"], ep135["id"])]
+        assert got[0]["version"] == "audio" and got[0]["post_id"] == ep136["audio"]["post_id"] and got[0]["last_watched"]
+        page = web.get("/").text
+        assert "Up next" in page and f'href="/items/{ep136["audio"]["post_id"]}"' in page
+
+        # A Rolled meant to follow #135 comes first, until it's watched
+        client.put(f"/api/items/{rolled}/covers", json={"episodes": [ep135["id"]]})
+        got = client.get("/api/up-next").json()["items"]
+        assert got[0]["reason"] == "rolled" and got[0]["item"]["id"] == rolled
+        client.put(f"/api/progress/{rolled}", json={"position": 5, "duration": 5, "finished": True})
+        assert client.get("/api/up-next").json()["items"][0]["item"]["id"] == ep136["id"]
+
+        # Started: left to Continue watching
+        length = ep136["audio"]["duration"]
+        assert length and length > 13
+        client.put(f"/api/progress/{ep136['audio']['post_id']}", json={"position": length - 3, "duration": length})
+        assert client.get("/api/continue").json()["items"][0]["item"]["id"] == ep136["id"]
+        assert client.get("/api/up-next").json()["items"] == []
+        # Finished, and it's the show's newest episode: caught up
+        client.put(f"/api/progress/{ep136['audio']['post_id']}", json={"position": length, "duration": length, "finished": True})
+        assert all(e["show"] != "riptide" or e["item"]["id"] != ep136["id"] for e in client.get("/api/up-next").json()["items"])
+
+        # Taken out by hand until the show is played again
+        client.put(f"/api/progress/{ep136['audio']['post_id']}", json={"position": 0, "duration": length, "finished": False})
+        assert client.get("/api/up-next").json()["items"][0]["item"]["id"] == ep136["id"]
+        assert client.post("/api/up-next/hide", json={"show": "riptide"}).json()["hidden"] is True
+        assert client.get("/api/up-next").json()["items"] == []
+        assert client.post("/api/up-next/hide", json={"show": "nosuchshow"}).status_code == 404
+        db.x("UPDATE up_next_hidden SET at='2000-01-01T00:00:00+00:00'")           # then a play after that
+        client.put(f"/api/progress/{ep135['audio']['post_id']}", json={"position": 10, "duration": 10, "finished": True})
+        assert client.get("/api/up-next").json()["items"][0]["item"]["id"] == ep136["id"]
+        assert web.post("/up-next/hide", data={"show": "riptide"}, follow_redirects=False).status_code == 303
+        assert client.get("/api/up-next").json()["items"] == []
+        client.delete("/api/up-next/hide?show=riptide")
+        assert client.get("/api/up-next").json()["items"][0]["item"]["id"] == ep136["id"]
+    finally:
+        db.x("DELETE FROM progress")
+        db.x("DELETE FROM rolled_links")
+        db.x("DELETE FROM up_next_hidden")
+        for r in saved:
+            db.x(f"INSERT INTO progress ({', '.join(r)}) VALUES ({', '.join('?' * len(r))})", list(r.values()))

@@ -124,6 +124,10 @@ When an episode times badly, **Debug data** on its admin page downloads what the
 
 On a graphics card it hears in batches of 16 (`--batch`); on a processor, several ten-minute pieces at once (`--workers`, with `--threads` each), which the pieces allow as each is heard on its own. The episode's sound is downloaded to `jrwi_hear_cache` and deleted once sent (`--keep` keeps it).
 
+### Up next
+
+Since 0.20.0 Home has an **Up next** row under Continue watching, and the apps can show the same row (`GET /api/up-next`). For every show you've finished an episode of, it offers what comes after the last episode you finished, in the show's order: its Just Rolled With It first when one is matched to follow that episode and you haven't watched it, then the next episode. Only a show's Episodes count. A show whose next episode you've started is left to Continue watching, and a caught-up show comes back when a new episode is archived. Locked episodes show as locked. The show you watched most recently comes first, and each card opens the version (video or audio) you played last in that show. **×** on a card takes the show out until you play one of its episodes again.
+
 ### A show's picture for audio players
 
 The picture the site gives an audio post is usually small. Since 0.19.0 a show can have its own picture for audio players: open **Admin > Shows**, a show, then **Picture for audio players**, and upload a picture, pick one (from the show's page, its posts or anywhere in the archive), or **Use the show's picture**. It's then each episode's picture in the archive's podcast feed, in the web app's audio player and, through the API (`audio.image`), in the apps' audio players. Videos and the show's tile keep their own pictures. **Turn it off** goes back to each episode's own picture. A square picture of 1400 pixels or more suits podcast apps.

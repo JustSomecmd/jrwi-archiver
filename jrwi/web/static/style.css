@@ -655,3 +655,12 @@ ol.steps { padding-left: 1.2rem; } ol.steps li { margin: .45rem 0; } ol.steps co
 .rolled-chip button { all: unset; cursor: pointer; padding: 0 .35rem; border-radius: 999px; line-height: 1.3; opacity: .7; }
 .rolled-chip button:hover, .rolled-chip button:focus-visible { opacity: 1; background: rgba(255, 255, 255, .12); }
 .art-target { display: flex; gap: .5rem; flex-wrap: wrap; }
+
+/* Up next (0.20.0) */
+.upnext-card > a { color: var(--text); display: block; }
+.upnext-card > a:hover { text-decoration: none; }
+.upnext-card > a:hover .resume-title { color: var(--accent); }
+.upnext-card .resume-meta { display: flex; align-items: center; gap: .3rem; }
+.upnext-hide { margin: 0 0 0 auto; }
+.upnext-hide button { all: unset; cursor: pointer; padding: 0 .4rem; border-radius: 999px; opacity: .6; }
+.upnext-hide button:hover, .upnext-hide button:focus-visible { opacity: 1; background: rgba(255, 255, 255, .12); }

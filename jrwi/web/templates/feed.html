@@ -38,6 +38,28 @@
       </div>
     </section>
     {% endif %}
+    {% if up_next %}
+    <section class="resume" aria-label="Up next">
+      <h2 class="resume-head">Up next</h2>
+      <div class="resume-row">
+        {% for it in up_next %}
+        <div class="resume-card upnext-card">
+          <a href="{{ it.href }}" title="{{ it.title }}">
+            <div class="thumb">
+              {{ fit_img(it.thumbnail) }}
+              {% if it.locked %}<span class="badge resume-kind">{{ icon('lock') }} Locked</span>
+              {% elif it.version %}<span class="badge resume-kind">{{ icon('audio' if it.version == 'audio' else 'video') }} {{ 'Audio' if it.version == 'audio' else 'Video' }}</span>{% endif %}
+            </div>
+            <div class="resume-title">{{ it.title }}</div>
+          </a>
+          <div class="resume-meta">{% if it.show_name %}{{ it.show_name }} · {% endif %}{{ 'Just Rolled With It' if it.reason == 'rolled' else 'Next episode' }}
+            <form method="post" action="/up-next/hide" class="upnext-hide"><input type="hidden" name="show" value="{{ it.show_id }}">
+              <button type="submit" title="Remove from Up next until you watch {{ it.show_name or 'this show' }} again" aria-label="Remove {{ it.show_name or 'this show' }} from Up next">×</button></form></div>
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+    {% endif %}
     {% set keep = 'q=' ~ (q | urlencode) ~ ('&tag=' ~ (tag | urlencode) if tag else '') %}
     <form class="toolbar" method="get" action="/">
       <a class="pill" href="/?{{ keep }}{{ '&locked=on' if locked else '' }}&order={{ 'asc' if order == 'desc' else 'desc' }}">

@@ -608,6 +608,30 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
             out.append({"item": item, "progress": e["at"]})
         return {"items": out}
 
+    @app.get("/api/up-next", dependencies=[Depends(api_auth)])
+    def api_up_next(limit: int = 12):
+        """Up next (contract v0.38): per show, the next episode, or the Rolled meant to follow the last one finished."""
+        return {"items": up_next_entries(max(1, min(limit, 50)))}
+
+    @app.post("/api/up-next/hide", dependencies=[Depends(api_auth)])
+    async def api_up_next_hide(request: Request):
+        """Takes a show out of Up next until one of its episodes is played again: {"show": "riptide"}."""
+        try:
+            body = await request.json()
+        except Exception:
+            raise HTTPException(400, "send JSON")
+        show = body.get("show") if isinstance(body, dict) else None
+        if not isinstance(show, str) or not show:
+            raise HTTPException(400, "give show, a show's id")
+        hide_up_next(show)
+        return {"show": show, "hidden": True}
+
+    @app.delete("/api/up-next/hide", dependencies=[Depends(api_auth)])
+    def api_up_next_unhide(show: str):
+        """Puts a show taken out by hand back in Up next at once."""
+        db.x("DELETE FROM up_next_hidden WHERE show_id=?", (show,))
+        return {"show": show, "hidden": False}
+
     @app.get("/api/stats", dependencies=[Depends(api_auth)])
     def api_stats():
         """The archive's own numbers that apps can't work out from posts and items (contract v0.17)."""
@@ -1151,6 +1175,7 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
                       pages=math.ceil(total / 20) or 1, locked=locked, order=order, total=total,
                       tiles=[s for s in shows if s["item_count"]],
                       resume=continue_watching() if page <= 1 and not q and not tag else [],
+                      up_next=up_next_cards() if page <= 1 and not q and not tag else [],
                       empty=not total and not q and not tag and not db.one("SELECT 1 FROM posts LIMIT 1"))
 
     def feed_tags() -> list[dict]:
@@ -1200,6 +1225,86 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
                         "fraction": max(0.0, min(1.0, at["position"] / duration)), "left": duration - at["position"],
                         "show_name": show["name"] if show else "", "played_at": e["played_at"]})
         return out
+
+    def up_next_entries(limit: int = 12) -> list[dict]:
+        """Up next (0.20.0, contract v0.38, asked for by the user on 2026-12-13 through the Tubedroid chat's suggestion
+        14, with the rules the user picked): for each show with a finished episode, what comes after the last episode
+        finished in the show's order: its Just Rolled With It when one is meant to follow that episode and isn't
+        watched, else the next episode. Only Episodes and their Rolled count. A show whose next thing is started is
+        left to Continue watching; a caught-up show is left out until a new episode comes; a show taken out by hand
+        stays out until one of its episodes is played again. Locked episodes are listed, marked locked. The show
+        watched most recently comes first, and each entry opens the version (video or audio) played last in the show.
+        The web app's row and GET /api/up-next both come from here."""
+        prog = {r["post_id"]: r for r in db.q("SELECT * FROM progress")}
+        started = {e["primary"]["id"] for e in continue_entries(50)}
+        hidden = {r["show_id"]: r["at"] for r in db.q("SELECT show_id, at FROM up_next_hidden")}
+        shows: list[str] = []
+        for pid, r in prog.items():
+            if not r["finished"]:
+                continue
+            p = ser.primary_of(pid)
+            if p and p["show_id"] and p["show_id"] not in shows:
+                shows.append(p["show_id"])
+        entries = []
+        for show_id in shows:
+            sql, args = item_query(show=show_id, tab="episodes", order="asc", include_locked=True)
+            rows = [r for r in db.q(sql, args)
+                    if (r["path_kind"] in MEDIA_KINDS or ((r["locked"] or r["status"] == "locked") and r["episode"] is not None))
+                    and not rolled_mod.is_rolled(db, r["id"])]
+            done = [k for k, r in enumerate(rows) if (prog.get(r["id"]) or {}).get("finished")]
+            if not done:
+                continue
+            last = rows[done[-1]]
+            # When the show was watched last, and in which version, over its episodes and their Rolled
+            ids = [r["id"] for r in rows]
+            rolled_ids = [rid for r in rows for rid in rolled_mod.rolled_for(db, r["id"])]
+            played = [prog[i] for i in ids + rolled_ids if i in prog]
+            if not played:
+                continue
+            newest = max(played, key=lambda r: r["updated_at"] or "")
+            if show_id in hidden and (newest["updated_at"] or "") <= (hidden[show_id] or ""):
+                continue
+            card, reason = None, "next"
+            for rid in rolled_mod.rolled_for(db, last["id"]):
+                covers = rolled_mod.covers(db, rid)
+                r = db.post(rid)
+                if covers and covers[-1] == last["id"] and r and r["status"] != "gone" \
+                        and not (prog.get(rid) or {}).get("finished"):
+                    card, reason = r, "rolled"
+                    break
+            if card is None:
+                if done[-1] + 1 >= len(rows):
+                    continue   # caught up: back when a new episode is archived
+                card = rows[done[-1] + 1]
+            if card["id"] in started:
+                continue       # already in Continue watching
+            members = ser.members(card)
+            item = ser.summary(card, members)
+            item["progress"] = progress.of_item(card, members, item["video"], item["audio"])
+            want = "audio" if newest["timeline"] == "audio" else "video"
+            part = item[want] or item["video"] or item["audio"]
+            version = None if not part else ("audio" if part is item["audio"] else "video")
+            entries.append({"show": show_id, "reason": reason, "item": item, "after": last["id"],
+                            "version": version, "post_id": part["post_id"] if part else card["id"],
+                            "last_watched": iso(newest["updated_at"])})
+        entries.sort(key=lambda e: e["last_watched"] or "", reverse=True)
+        return entries[:limit]
+
+    def up_next_cards(limit: int = 12) -> list[dict]:
+        """Up next for the web app's Home, under Continue watching."""
+        names = {r["id"]: r["name"] for r in db.q("SELECT id, name FROM shows")}
+        return [{**e["item"], "show_id": e["show"], "show_name": names.get(e["show"], ""), "reason": e["reason"],
+                 "version": e["version"], "href": f"/items/{e['post_id']}"} for e in up_next_entries(limit)]
+
+    @app.post("/up-next/hide", dependencies=[Depends(web_auth)])
+    def web_up_next_hide(show: str = Form(...)):
+        hide_up_next(show)
+        return RedirectResponse("/", 303)
+
+    def hide_up_next(show_id: str) -> None:
+        if not db.one("SELECT id FROM shows WHERE id=?", (show_id,)):
+            raise HTTPException(404, "No such show")
+        db.x("INSERT OR REPLACE INTO up_next_hidden (show_id, at) VALUES (?, ?)", (show_id, now()))
 
     def top_comments(post: dict) -> tuple[list[dict], bool]:
         """The two comments the feed shows under a post (pinned, then the most liked), and whether it has more."""

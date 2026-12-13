@@ -114,6 +114,9 @@ CREATE TABLE IF NOT EXISTS rolled_links (
 );
 CREATE INDEX IF NOT EXISTS rolled_links_episode ON rolled_links (episode_post);
 
+-- Shows taken out of Up next by hand, until one of their episodes is played again (0.20.0, contract v0.38)
+CREATE TABLE IF NOT EXISTS up_next_hidden (show_id TEXT PRIMARY KEY, at TEXT);
+
 CREATE TABLE IF NOT EXISTS runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT, started TEXT, finished TEXT, result TEXT, message TEXT,
     new_items INTEGER DEFAULT 0, archived INTEGER DEFAULT 0
