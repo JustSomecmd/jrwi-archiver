@@ -155,7 +155,7 @@ def soup_of(text: str, turbo: bool = False) -> BeautifulSoup:
 
 
 # How long ago, shortly: "13d" on comments, and "22h ago" or "11m ago" on the cards and pages of the last day's posts
-# (seen on the user's server on 2026-11-30). "m" is minutes, "mo" months.
+# (seen on the site on 2026-11-30). "m" is minutes, "mo" months.
 SHORT_AGO_RE = re.compile(r"^\s*(\d+)\s*(secs?|s|mins?|m|hrs?|h|d|wks?|w|mos?|yrs?|y)\s*(?:ago)?\s*$", re.I)
 _SHORT_UNITS = {"s": "second", "sec": "second", "m": "minute", "min": "minute", "h": "hour", "hr": "hour",
                 "d": "day", "w": "week", "wk": "week", "mo": "month", "y": "year", "yr": "year"}

@@ -200,7 +200,7 @@ def test_show_pictures(app, client):
     assert "From the show's posts" in page and "Your pictures" in page
     thumb = organize.post_pictures(db, archive, "riptide")[0]["rel"]
     assert thumb.startswith("posts/")
-    web.post("/admin/shows/riptide/art", data={"choice": f"http://box:8090/files/{thumb}"})
+    web.post("/admin/shows/riptide/art", data={"choice": f"http://archiver.example.test:8090/files/{thumb}"})
     row = db.one("SELECT * FROM shows WHERE id='riptide'")
     assert row["art_source"] == "override" and (archive / row["art"]).read_bytes() == (archive / thumb).read_bytes()
     for bad in ("shows/../../etc/passwd", "/files/../../../etc/passwd", "pages/home.html.gz", "nothing/here.jpg"):
@@ -1292,7 +1292,7 @@ def test_a_guessed_date_gives_way_to_the_sites_own(app):
     assert seen("Nov 28, 2026", sunday) == ("2026-11-28", "Nov 28, 2026", False)
     assert seen("Yesterday", sunday) == ("2026-11-28", "Nov 28, 2026", False)  # the site's own date stays
     assert archiver.paths and db.x("DELETE FROM posts WHERE id = 777001") is not None
-    # The site's own way for the last day's posts, seen on the user's server (0.14.16): their age
+    # The site's own way for the last day's posts, seen on a real archive (0.14.16): their age
     monday = datetime(2026, 11, 30, 1, 2, tzinfo=timezone.utc)
     assert seen("22h ago", monday) == ("2026-11-29", "22h ago", True)
     assert seen("Nov 29, 2026", monday) == ("2026-11-29", "Nov 29, 2026", False)
@@ -1592,7 +1592,7 @@ def test_security(app, client):
     odd.unlink()
     # Changes from another site's page are refused; from the archive's own, and from apps, they go through
     assert web.post("/admin/stop", headers={"Origin": "http://evil.example"}).status_code == 403
-    assert web.post("/admin/stop", headers={"Origin": "http://box:8096"}).status_code == 403   # same server, other port
+    assert web.post("/admin/stop", headers={"Origin": "http://archiver.example.test:8096"}).status_code == 403   # same server, other port
     assert web.post("/admin/stop", headers={"Referer": "http://evil.example/x"}).status_code == 403
     assert web.post("/admin/stop", headers={"Origin": "null"}).status_code == 403
     assert web.post("/admin/stop", headers={"Origin": "http://testserver"}, follow_redirects=False).status_code == 303
@@ -1839,10 +1839,10 @@ def pc_program_hears_and_sends(app, client, web, tmp_path):
     from jrwi import VERSION
     from fastapi.testclient import TestClient
     ping = client.get("/api/ping").json()
-    assert {"transcript_claims", "transcript_program"} <= set(ping["features"]) and ping["pc_program"] == "1.4"
-    assert job["program"] == "1.4" and job["claimed"] is None and job["archiver"] == VERSION
+    assert {"transcript_claims", "transcript_program"} <= set(ping["features"]) and ping["pc_program"] == "1.5"
+    assert job["program"] == "1.5" and job["claimed"] is None and job["archiver"] == VERSION
     got = client.get("/api/transcripts/program")
-    assert got.status_code == 200 and got.content == program.read_bytes() and got.headers["x-program-version"] == "1.4"
+    assert got.status_code == 200 and got.content == program.read_bytes() and got.headers["x-program-version"] == "1.5"
     assert TestClient(app).get("/api/transcripts/program").status_code == 401   # only with the token
     # Claims (v0.28): another computer skips an episode claimed by one, the claim renews, and lets go
     mark = max([e["id"] for e in client.get("/api/events").json()] or [0])
@@ -1955,7 +1955,7 @@ def pc_program_hears_and_sends(app, client, web, tmp_path):
                               "--json"], env=env, capture_output=True, text=True, timeout=120)
         events = [json.loads(line) for line in out.stdout.splitlines()]
         assert out.returncode == 3, out.stdout + out.stderr
-        assert [e["event"] for e in events][:2] == ["start", "message"] and events[0]["program"] == "1.4"
+        assert [e["event"] for e in events][:2] == ["start", "message"] and events[0]["program"] == "1.5"
         claimed = next(e for e in events if e["event"] == "claimed")
         assert claimed["by"] == "DESKTOP" and claimed["item_id"] == 300
         assert events[-1]["event"] == "error" and not any(e["event"] == "sent" for e in events)
@@ -1980,17 +1980,17 @@ def pc_program_hears_and_sends(app, client, web, tmp_path):
         # update: an older copy learns of the newer one, and replaces itself with the archiver's
         old = work / "old"
         old.mkdir()
-        (old / "jrwi_hear.py").write_text(program.read_text().replace('PROGRAM = "1.4"', 'PROGRAM = "1.3"'))
+        (old / "jrwi_hear.py").write_text(program.read_text().replace('PROGRAM = "1.5"', 'PROGRAM = "1.4"'))
         out = subprocess.run([sys.executable, str(old / "jrwi_hear.py"), "check"], env=env, capture_output=True,
                              text=True, timeout=120)
-        assert "newer version of this program (1.4; this is 1.3)" in out.stdout, out.stdout + out.stderr
+        assert "newer version of this program (1.5; this is 1.4)" in out.stdout, out.stdout + out.stderr
         out = subprocess.run([sys.executable, str(old / "jrwi_hear.py"), "update"], env=env, capture_output=True,
                              text=True, timeout=120)
-        assert out.returncode == 0 and "1.3 is now 1.4" in out.stdout, out.stdout + out.stderr
+        assert out.returncode == 0 and "1.4 is now 1.5" in out.stdout, out.stdout + out.stderr
         assert (old / "jrwi_hear.py").read_bytes() == program.read_bytes()
         out = subprocess.run([sys.executable, str(old / "jrwi_hear.py"), "update", "--json"], env=env,
                              capture_output=True, text=True, timeout=120)
-        assert json.loads(out.stdout.splitlines()[-1]) == {"event": "updated", "version": "1.4", "changed": False}
+        assert json.loads(out.stdout.splitlines()[-1]) == {"event": "updated", "version": "1.5", "changed": False}
     finally:
         server.should_exit = True
 

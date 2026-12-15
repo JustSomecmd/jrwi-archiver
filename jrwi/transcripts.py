@@ -62,7 +62,7 @@ HEARING = {"chunk": CHUNK, "overlap": OVERLAP, "language": "en", "beam_size": 1,
            "vad_filter": True, "condition_on_previous_text": False}
 # The speakers' names were handed to the model as hotwords until 0.14.7. faster-whisper puts hotwords where the
 # text said just before goes in the prompt, and the model took to writing the names out in a loop in place of what
-# was said: on the user's PC with large-v3-turbo, 79% of the words "heard" in Wonderlust #4 were "Speaker 1" over and
+# was said: with large-v3-turbo, 79% of the words "heard" in Wonderlust #4 were "Speaker 1" over and
 # over (31 of its 57 minutes), and 26% of Unwitness Protection Program's Case File 1 (34 minutes in 973 bursts),
 # whose speech was lost there. So none are given; a misheard name costs a word or two in matching.
 HOTWORDS = False
@@ -327,7 +327,7 @@ def settle(words: list) -> tuple[list, float]:
     word takes in its running speech). The model stretches a word after a pause back into the silence before it: on
     Unwitness Protection Program Empty Graves Case File 1 (Debug data the user sent on 2026-11-25), words after a
     pause came out about 0.44 s long, against 0.16 to 0.24 s for words with as many letters in running speech, so
-    the lines that begin there (925 of its 2,110) started about 0.18 s early, and the user saw the transcript run a
+    the lines that begin there (925 of its 2,110) started about 0.18 s early, and the transcript was seen to run a
     little ahead. Such a word now starts no earlier than its end less the median length, in this episode's running
     speech, of words with as many letters, moved by SETTLE_MAX at most. Ends aren't moved. Since 0.14.11 (reading
     version 3)."""

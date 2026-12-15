@@ -2,7 +2,7 @@
 # to sit behind a VPN container such as gluetun.
 services:
   jrwi-archiver:
-    image: ghcr.io/justsomecmd/jrwi-archiver:0.20.0   # or :latest
+    image: ghcr.io/justsomecmd/jrwi-archiver:0.20.1   # or :latest
     container_name: jrwi-archiver
     restart: unless-stopped
     # Run as your own user so Jellyfin and you can read the files (find the numbers with `id`).
@@ -12,7 +12,7 @@ services:
     ports:
       - "8090:8090"
     environment:
-      - TZ=Europe/Amsterdam
+      - TZ=Etc/UTC   # set your own, such as America/New_York
       # The archive and the Jellyfin videos share one mount, so finished videos are moved, not copied.
       - JRWI_ARCHIVE=/jrwi/archive
       - JRWI_MEDIA=/jrwi/videos

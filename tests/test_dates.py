@@ -17,9 +17,9 @@ def parser():
 
 
 @pytest.fixture(autouse=True)
-def amsterdam():
+def utc_plus_one():
     old = os.environ.get("TZ")
-    os.environ["TZ"] = "Europe/Amsterdam"
+    os.environ["TZ"] = "Africa/Lagos"   # an hour ahead of UTC, as many time zones are
     time.tzset()
     yield
     if old is None:
@@ -29,7 +29,7 @@ def amsterdam():
     time.tzset()
 
 
-# 09:10 in Amsterdam on Sunday 29 November 2026, when the user saw "4:00 AM"
+# 09:10 local time (an hour ahead of UTC) on Sunday 29 November 2026, when a post showed "4:00 AM"
 NOW = datetime(2026, 11, 29, 8, 10, tzinfo=timezone.utc)
 
 
@@ -73,7 +73,7 @@ def test_the_sites_date_is_read_not_guessed_and_the_text_isnt_used_for_the_date_
     assert (c["published"], c["date_text"], c["date_guessed"]) == ("2026-11-29", "4:00 AM", True)
 
 
-# As the user's server saw the site on 2026-11-29 and 30: the cards and pages of the last day's posts show their age
+# As the site was seen on 2026-11-29 and 30: the cards and pages of the last day's posts show their age
 @pytest.mark.parametrize("shown, when, day", [
     ("22h ago", datetime(2026, 11, 30, 1, 2, tzinfo=timezone.utc), "2026-11-29"),
     ("11m ago", datetime(2026, 11, 29, 3, 11, tzinfo=timezone.utc), "2026-11-29"),

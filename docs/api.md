@@ -53,7 +53,7 @@ This is the same text as the contract part of the integration docs in the user's
 
 | Method and path | What it does |
 |---|---|
-| `GET /api/ping` | `{"name": "jrwi-archiver", "version": "0.20.0", "contract": "0.38", "features": [...]}` (Ping, below). Needs no token. |
+| `GET /api/ping` | `{"name": "jrwi-archiver", "version": "0.20.1", "contract": "0.38", "features": [...]}` (Ping, below). Needs no token. |
 | `GET /api/status` | Archiver state (below) |
 | `POST /api/check` | Starts a check. `?full=true` reads the whole feed. `202` when started, `409` if one is running. |
 | `POST /api/reparse` | (v0.20) Re-reads the saved pages with the current parsers, as the admin page's Re-read saved pages does: `202` with `{"started": true}`, or `409` when a check or a re-read is running. It runs as its own job, with `step` `reparse` in the status, and `POST /api/stop` stops it. |
@@ -110,19 +110,19 @@ Item lists leave out posts above the user's tier. Add `include_locked=true` to i
 **Ping (v0.17):** what the archiver has, so apps can ask for only that, once per session:
 
 ```json
-{"name": "jrwi-archiver", "version": "0.20.0", "contract": "0.38",
+{"name": "jrwi-archiver", "version": "0.20.1", "contract": "0.38",
  "features": ["post_progress", "tags", "continue", "stop", "feed", "stats", "reparse", "podcast", "watched",
               "transcript", "transcript_jobs", "transcript_claims", "transcript_program", "event_ids", "save_device",
               "youtube_progress", "next", "show_counts", "coordinator_token", "stream", "ta_seen", "job_events",
               "transcript_events", "files_changed", "progress_since", "rolled", "audio_image",
               "up_next"],
- "watched_left": 120.0, "pc_program": "1.4"}
+ "watched_left": 120.0, "pc_program": "1.5"}
 ```
 
 - **`contract`:** the version of this contract the archiver follows.
 - **`features`:** a name for each optional part it has: `post_progress` (`progress` on posts), `tags` (`GET /api/tags` and `tag`), `continue` (`GET /api/continue`), `stop` (`POST /api/stop`), `feed` (`GET /api/feed`), `stats` (`GET /api/stats`), since v0.20 `reparse` (`POST /api/reparse`) and `podcast` (`GET /api/podcast` and `POST /api/podcast/read`), since v0.22 `watched` (the archiver marks episodes watched, below), since v0.23 `transcript` (`GET /api/transcript`), since v0.24 `transcript_jobs` (hearing on another computer), and since v0.28 `transcript_claims` (claims on jobs) and `transcript_program` (`GET /api/transcripts/program`), and since v0.33 `event_ids` (`id` and `after` on events), `save_device` (`device` and `player` on progress), `youtube_progress` (a kept video's YouTube post in its own timeline), `next` (`GET /api/items/{postId}/next`), `show_counts` (`shows` in the stats) and `coordinator_token` (a second token), and since v0.34 `stream` (`GET /api/stream`), `ta_seen` (`POST /api/tubearchivist/seen`), `files_changed`, `transcript_events` and `job_events` (those events), and since v0.35 `progress_since` (`GET /api/progress?since=`), and since v0.36 `rolled` (Just Rolled With It matched to episodes), and since v0.37 `audio_image` (`audio.image` and the show's `audio_image`), and since v0.38 `up_next` (`GET /api/up-next`). Later optional parts get names of their own, and apps ignore names they don't know.
 - **`watched_left` (v0.22):** how many seconds before the end of a version an episode counts as watched, from the archiver's Settings (2 minutes unless changed; 0 means at the very end). See Progress.
-- **`pc_program` (v0.28):** the version of the PC program this archiver hands out, such as `"1.4"`.
+- **`pc_program` (v0.28):** the version of the PC program this archiver hands out, such as `"1.5"`.
 
 **Next (v0.33):** `GET /api/items/{postId}/next` gives the item that follows this one in its show's tab, in the tab's own order oldest first (for episodes, by season and number), as an item with `progress`, or `null` after the last one. Any post ID of the item works.
 - **Another place:** `show` and `tab` pick another show's tab the item is placed in (its `places`); by default its own `show` and main `tab`. An item that isn't in the tab asked for gets `404`.
@@ -289,7 +289,7 @@ Locked posts are left out unless `include_locked=true`. A page holds up to 50 po
  "timed_with": "small.en", "found": 0.794, "source": "server", "heard_with": ["small.en"], "sound_changed": false,
  "sound": {"post_id": 298, "timeline": "audio", "size": 187654321, "duration": 11695.0, "url": "/api/audio/298",
            "name": "Through the Fire.m4a", "source": "archive"},
- "hotwords": null, "archiver": "0.20.0", "program": "1.4", "claimed": null,
+ "hotwords": null, "archiver": "0.20.1", "program": "1.5", "claimed": null,
  "hearing": {"chunk": 600.0, "overlap": 10.0, "language": "en", "beam_size": 1, "word_timestamps": true,
              "vad_filter": true, "condition_on_previous_text": false}}
 ```

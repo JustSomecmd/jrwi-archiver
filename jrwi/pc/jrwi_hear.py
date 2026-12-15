@@ -55,7 +55,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-PROGRAM = "1.4"
+PROGRAM = "1.5"
 HERE = Path(__file__).resolve().parent
 CONFIG = HERE / "jrwi_hear.json"
 CACHE = HERE / "jrwi_hear_cache"
@@ -741,8 +741,13 @@ def show_summary(summary: dict) -> None:
 
 def cmd_setup(args) -> None:
     cfg = load_config(args)
-    default = cfg.get("server") or "http://box:8090"
-    server = input(f"The archiver's address [{default}]: ").strip() or default
+    default = cfg.get("server") or ""
+    server = ""
+    while not server:
+        if default:
+            server = input(f"The archiver's address [{default}]: ").strip() or default
+        else:
+            server = input("The archiver's address, such as http://<server>:8090: ").strip()
     if not server.startswith(("http://", "https://")):
         server = "http://" + server
     token = getpass.getpass("Its API token (Settings in the archiver's web app; it isn't shown as you type): ").strip()
