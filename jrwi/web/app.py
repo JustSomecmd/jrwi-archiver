@@ -246,8 +246,16 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
         shows = db.q("SELECT id, name FROM shows ORDER BY sort, name")
         return templates.TemplateResponse(request, name, {
             "shows_nav": shows, "logo": files_url(db.setting("site_logo")), "status": archiver.status.snapshot(),
-            "update": updates_mod.status(db),
+            "update": updates_mod.status(db), "background": site_background(),
             **ctx})
+
+    def site_background() -> dict | None:
+        """The site's background picture for the web app's pages, when it's saved and switched on."""
+        bg = db.setting("site_background_art")
+        if not bg or not bg.get("path") or not db.setting("site_background"):
+            return None
+        return {"url": files_url(bg["path"]), "position": bg.get("position") or "top center",
+                "size": bg.get("size") or "auto", "repeat": bg.get("repeat") or "repeat"}
 
     # ------------------------------------------------------------------ API
 
@@ -1573,7 +1581,7 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
             except ValueError:
                 pass
         for key in ("video", "audio", "images", "attachments", "comments", "google_docs", "public_pages",
-                    "youtube_embeds", "handover", "transcripts_read", "update_check"):
+                    "youtube_embeds", "handover", "transcripts_read", "update_check", "site_background"):
             db.set_setting(key, form.get(key) == "on")
         if form.get("update_check") == "on" and not s.get("update_check"):
             scheduler.updates_wake.set()   # switched on: ask now

@@ -6,6 +6,9 @@
 <meta name="theme-color" content="#150824">
 <title>{% block title %}JRWI archive{% endblock %}</title>
 <link rel="stylesheet" href="/static/style.css?v={{ version }}">
+{% if background %}<style>body { background-image: radial-gradient(1200px 600px at 50% -200px, rgba(80, 40, 140, .18), transparent 70%), url("{{ background.url }}");
+  background-repeat: no-repeat, {{ background.repeat }}; background-position: top center, {{ background.position }};
+  background-size: auto, {{ background.size }}; }</style>{% endif %}
 </head>
 <body>
 <header class="site-header">

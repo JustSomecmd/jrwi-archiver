@@ -46,6 +46,7 @@ DEFAULTS: dict = {
     "comments": True,
     "google_docs": True,
     "public_pages": True,
+    "site_background": True,       # show the site's background picture (its dice pattern) under the web app's pages
     "youtube_embeds": False,       # TubeArchivist is the better place for JRWI's YouTube channel
     "max_height": 0,               # 0 = best available
     "comment_refresh_days": 30,    # re-read comments on posts newer than this every check

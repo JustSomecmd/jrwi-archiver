@@ -164,6 +164,14 @@ def test_show_pictures(app, client):
     web = TestClient(app)
     web.post("/login", data={"password": "test-password"})
     assert 'src="' + logo + '"' in web.get("/").text   # Home's tile for a show without a picture
+    # The site's background pattern, set by a script on its pages, is saved and laid under the web app's pages
+    bg = db.setting("site_background_art")
+    assert bg["url"].endswith("/imgproxy/bg/bg-2.png?v=f6d") and bg["size"] == "contain" and bg["repeat"] == "repeat"
+    assert (archiver.paths.archive / bg["path"]).is_file()
+    assert 'url("/files/' + bg["path"] + '")' in web.get("/").text and "no-repeat, repeat" in web.get("/").text
+    db.set_setting("site_background", False)
+    assert "/files/" + bg["path"] not in web.get("/").text
+    db.set_setting("site_background", True)
     page = web.get("/admin/shows/riptide").text
     assert "own picture on its page on the site" in page and "Override on" not in page
     row = db.one("SELECT * FROM shows WHERE id='riptide'")

@@ -1046,6 +1046,12 @@ class Archiver:
             src = urljoin(self.client.abs("/supporters"), header.find("img", src=True)["src"])
             logo = self.rel(site_dir / "assets" / asset_name(src))
         self.db.set_setting("site_logo", logo)
+        # The picture under the site's pages (JRWI's dice pattern). Kept when a later page doesn't name one.
+        bg = P.site_background(feed_soup, self.client.abs("/supporters"))
+        if bg:
+            path = self.save_asset(bg["url"], site_dir / "assets")
+            if path:
+                self.db.set_setting("site_background_art", {**bg, "path": path})
         # The site's own share picture and logo aren't any show's art, even when a show page carries them
         site_pics = [u for u in (P.og_image(feed_soup, self.client.abs("/supporters")),
                                  logo and src) if u]

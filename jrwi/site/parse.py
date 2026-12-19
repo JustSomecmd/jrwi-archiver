@@ -1067,6 +1067,33 @@ def og_image(soup, page_url: str) -> str | None:
     return urljoin(page_url, og["content"]) if og and og.get("content") else None
 
 
+BG_IMAGE_RE = re.compile(r"""backgroundImage\s*=\s*["']url\(\s*['"]?([^'")]+)['"]?\s*\)["']""")
+
+
+def site_background(soup, page_url: str) -> dict | None:
+    """The picture the site lays under its members' pages: a small script sets it on the body once the page has
+    loaded (a dice pattern on JRWI's), with how it's placed. Or a background set on the body itself."""
+    found = None
+    for s in soup.find_all("script"):
+        text = s.string or s.get_text() or ""
+        m = BG_IMAGE_RE.search(text)
+        if m:
+            found = {"url": urljoin(page_url, m.group(1).strip())}
+            for prop, key in (("backgroundPosition", "position"), ("backgroundSize", "size"),
+                              ("backgroundRepeat", "repeat")):
+                pm = re.search(prop + r"""\s*=\s*["']([^"']{1,40})["']""", text)
+                if pm and re.fullmatch(r"[\w\s%.,-]+", pm.group(1)):
+                    found[key] = pm.group(1).strip()
+            break
+    if found is None and soup.body is not None:
+        m = re.search(r"""background(?:-image)?\s*:[^;]*url\(\s*['"]?([^'")]+)""", soup.body.get("style") or "")
+        if m and not m.group(1).startswith("data:"):
+            found = {"url": urljoin(page_url, m.group(1).strip())}
+    if found is None or urlparse(found["url"]).scheme not in ("http", "https"):
+        return None
+    return {"position": "top center", "size": "auto", "repeat": "repeat", **found}
+
+
 def site_assets(soup, page_url: str) -> list[str]:
     """Logo, icons and stylesheets, for a copy that looks like the original."""
     out = []

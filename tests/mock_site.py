@@ -33,7 +33,8 @@ def header(logged_in):
 def page(body, logged_in, head=""):
     return (f'<!DOCTYPE html><html><head><title>JRWI</title><link rel="icon" href="{B}/imgproxy/icon/fav.webp">'
             f'<meta name="csrf-param" content="authenticity_token"><meta name="csrf-token" content="{CSRF}">'
-            f'{head}</head><body>{header(logged_in)}<main>{body}</main></body></html>')
+            f'{head}<script data-turbo-eval="false">if (window.location.pathname.startswith(\'/supporters\')) {{ window.addEventListener(\'turbo:load\', () => {{ const body = document.querySelector(\'body\'); body.style.backgroundImage = "url(\'{B}/imgproxy/bg/bg-2.png?v=f6d\')"; body.style.backgroundPosition = \'top center\'; body.style.backgroundRepeat = \'repeat\'; body.style.backgroundSize = \'contain\'; }}); }}</script>'
+            f'</head><body>{header(logged_in)}<main>{body}</main></body></html>')
 
 
 # Like the real site may do: the form has no hidden token; the browser adds the page's token when it submits
