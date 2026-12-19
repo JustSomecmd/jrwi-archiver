@@ -169,8 +169,14 @@ def test_show_pictures(app, client):
     assert bg["url"].endswith("/imgproxy/bg/bg-2.png?v=f6d") and bg["size"] == "contain" and bg["repeat"] == "repeat"
     assert (archiver.paths.archive / bg["path"]).is_file()
     assert 'url("/files/' + bg["path"] + '")' in web.get("/").text and "no-repeat, repeat" in web.get("/").text
+    assert 'class="patterned"' in web.get("/").text
+    site = client.get("/api/site").json()
+    assert site["logo"] == logo and site["background_on"] is True
+    assert site["background"]["url"] == "/files/" + bg["path"] and site["background"]["size"] == "contain"
+    assert client.get(site["background"]["url"]).status_code == 200
     db.set_setting("site_background", False)
-    assert "/files/" + bg["path"] not in web.get("/").text
+    assert "/files/" + bg["path"] not in web.get("/").text and 'class="patterned"' not in web.get("/").text
+    assert client.get("/api/site").json()["background_on"] is False
     db.set_setting("site_background", True)
     page = web.get("/admin/shows/riptide").text
     assert "own picture on its page on the site" in page and "Override on" not in page
@@ -1043,7 +1049,7 @@ def test_api_for_the_apps(app, client):
     """Contract v0.17: tags, the feed, Continue watching, Stop, the archive's stats, and the ping saying it has them."""
     from jrwi import CONTRACT, FEATURES
     ping = TestClient(app).get("/api/ping").json()   # needs no token
-    assert ping["contract"] == CONTRACT == "0.38" and set(ping["features"]) == set(FEATURES)
+    assert ping["contract"] == CONTRACT == "0.39" and set(ping["features"]) == set(FEATURES)
     assert {"post_progress", "tags", "continue", "stop", "feed", "stats"} <= set(ping["features"])
 
     # Tags: listed with counts, picked by name whatever the capitals, and found by q

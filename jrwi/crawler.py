@@ -94,6 +94,43 @@ def read_gz(path: Path) -> str:
         return f.read()
 
 
+def picture_size(f: Path) -> tuple[int | None, int | None]:
+    """Width and height of a PNG, GIF, JPEG or WebP from its header, or None, None."""
+    try:
+        with open(f, "rb") as fh:
+            head = fh.read(64 * 1024)
+    except OSError:
+        return None, None
+    import struct
+    if head[:8] == b"\x89PNG\r\n\x1a\n" and len(head) >= 24:
+        return struct.unpack(">II", head[16:24])
+    if head[:6] in (b"GIF87a", b"GIF89a"):
+        return struct.unpack("<HH", head[6:10])
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        kind = head[12:16]
+        if kind == b"VP8X":
+            return 1 + int.from_bytes(head[24:27], "little"), 1 + int.from_bytes(head[27:30], "little")
+        if kind == b"VP8 ":
+            w, h = struct.unpack("<HH", head[26:30])
+            return w & 0x3FFF, h & 0x3FFF
+        if kind == b"VP8L":
+            b = int.from_bytes(head[21:25], "little")
+            return (b & 0x3FFF) + 1, ((b >> 14) & 0x3FFF) + 1
+    if head[:2] == b"\xff\xd8":
+        i = 2
+        while i + 9 < len(head):
+            if head[i] != 0xFF:
+                i += 1
+                continue
+            marker = head[i + 1]
+            length = int.from_bytes(head[i + 2:i + 4], "big")
+            if marker in (0xC0, 0xC1, 0xC2):
+                h, w = struct.unpack(">HH", head[i + 5:i + 9])
+                return w, h
+            i += 2 + length
+    return None, None
+
+
 def asset_name(url: str) -> str:
     ext = P.ext_of(url)
     if not ext or len(ext) > 6:
@@ -1051,7 +1088,8 @@ class Archiver:
         if bg:
             path = self.save_asset(bg["url"], site_dir / "assets")
             if path:
-                self.db.set_setting("site_background_art", {**bg, "path": path})
+                width, height = picture_size(self.paths.archive / path)
+                self.db.set_setting("site_background_art", {**bg, "path": path, "width": width, "height": height})
         # The site's own share picture and logo aren't any show's art, even when a show page carries them
         site_pics = [u for u in (P.og_image(feed_soup, self.client.abs("/supporters")),
                                  logo and src) if u]

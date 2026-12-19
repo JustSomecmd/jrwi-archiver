@@ -249,13 +249,18 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
             "update": updates_mod.status(db), "background": site_background(),
             **ctx})
 
-    def site_background() -> dict | None:
-        """The site's background picture for the web app's pages, when it's saved and switched on."""
+    def background_art() -> dict | None:
+        """The site's background picture as saved, whether or not the web app shows it (contract v0.39)."""
         bg = db.setting("site_background_art")
-        if not bg or not bg.get("path") or not db.setting("site_background"):
+        if not bg or not bg.get("path") or not (archiver.paths.archive / bg["path"]).is_file():
             return None
         return {"url": files_url(bg["path"]), "position": bg.get("position") or "top center",
-                "size": bg.get("size") or "auto", "repeat": bg.get("repeat") or "repeat"}
+                "size": bg.get("size") or "auto", "repeat": bg.get("repeat") or "repeat",
+                "width": bg.get("width"), "height": bg.get("height"), "source": bg.get("url")}
+
+    def site_background() -> dict | None:
+        """The site's background picture for the web app's pages, when it's saved and switched on."""
+        return background_art() if db.setting("site_background") else None
 
     # ------------------------------------------------------------------ API
 
@@ -375,6 +380,12 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
         # What this archiver has, so apps needn't ask for each part to find out (contract v0.17)
         return {"name": NAME, "version": VERSION, "contract": CONTRACT, "features": FEATURES,
                 "watched_left": progress.watched_left(), "pc_program": transcripts_mod.pc_program_version()}
+
+    @app.get("/api/site", dependencies=[Depends(api_auth)])
+    def api_site():
+        # The site's look for the apps' JRWI pages: its logo and the picture under its pages (contract v0.39)
+        return {"logo": files_url(db.setting("site_logo")), "background": background_art(),
+                "background_on": bool(db.setting("site_background"))}
 
     @app.get("/api/status", dependencies=[Depends(api_auth)])
     def api_status():

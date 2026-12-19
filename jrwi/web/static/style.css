@@ -664,3 +664,10 @@ ol.steps { padding-left: 1.2rem; } ol.steps li { margin: .45rem 0; } ol.steps co
 .upnext-hide { margin: 0 0 0 auto; }
 .upnext-hide button { all: unset; cursor: pointer; padding: 0 .4rem; border-radius: 999px; opacity: .6; }
 .upnext-hide button:hover, .upnext-hide button:focus-visible { opacity: 1; background: rgba(255, 255, 255, .12); }
+
+/* With the site's background pattern (0.21.0), posts let it show through, as the site's do (0.22.0). The fade at the
+   end of a clamped preview then fades the text out rather than painting the card's colour over it. */
+.patterned .pcard, .patterned .post, .patterned .igrid { background: transparent; }
+.patterned .clamp::after, .patterned .fcomments .clamp::after { display: none; }
+.patterned .clamp {
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 4rem), transparent); mask-image: linear-gradient(#000 calc(100% - 4rem), transparent); }

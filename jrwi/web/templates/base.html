@@ -10,7 +10,7 @@
   background-repeat: no-repeat, {{ background.repeat }}; background-position: top center, {{ background.position }};
   background-size: auto, {{ background.size }}; }</style>{% endif %}
 </head>
-<body>
+<body{% if background %} class="patterned"{% endif %}>
 <header class="site-header">
   <div class="hwrap">
     <a class="logo" href="/">
