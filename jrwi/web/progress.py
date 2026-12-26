@@ -54,10 +54,13 @@ class Progress:
         return None
 
     @staticmethod
-    def _convert(position: float, src: str | None, dest: str | None, offset: float, shift: float = 0.0) -> float:
+    def _convert(position: float, src: str | None, dest: str | None, offset: float, shift: float = 0.0,
+                 dest_shift: float | None = None) -> float:
         """From one version's timeline to another's, through the video's: audio = video + offset (the item's sync),
-        youtube = video + shift (the kept archived video's gap to its YouTube upload)."""
-        if src == dest:
+        youtube = video + shift (the gap to a YouTube upload: the kept archived video's, or since 0.24.0 the episode's
+        other YouTube versions', each its own: shift for the source, dest_shift for the destination)."""
+        dest_shift = shift if dest_shift is None else dest_shift
+        if src == dest and shift == dest_shift:
             return position
         if src == "audio":
             position -= offset
@@ -66,7 +69,7 @@ class Progress:
         if dest == "audio":
             position += offset
         elif dest == "youtube":
-            position += shift
+            position += dest_shift
         return position
 
     def _part(self, timeline: str | None, post_id: int, video: dict | None, audio: dict | None,
@@ -144,9 +147,15 @@ class Progress:
         saved_in = row["timeline"]
         if saved_in is None:  # saved before v0.9: in the timeline of the post it was saved under
             saved_in = self._timeline(row["post_id"], video, audio, members) or "audio"
+        # A YouTube upload's timeline is saved with its post ("youtube:85285", 0.24.0), as an episode can have several
+        saved_from = None
+        if saved_in.startswith("youtube:"):
+            saved_in, saved_from = "youtube", int(saved_in.split(":", 1)[1])
+        src_shift = self._upload_shift(members, saved_from) or 0.0
+        dest_shift = self._upload_shift(members, post_id) or 0.0 if timeline == "youtube" else 0.0
         sync = self.ser.sync_of(primary, video, audio)
         position = self._convert(row["position"] or 0.0, saved_in, timeline, sync["offset"] if sync else 0.0,
-                                 self._upload_shift(members) or 0.0)
+                                 src_shift, dest_shift)
         if duration:
             position = min(position, duration)
         if saved_in == timeline and duration is None:
@@ -198,7 +207,7 @@ class Progress:
             self.db.upsert("progress", "post_id", {
                 "post_id": primary["id"], "position": position,
                 "duration": body.get("duration"), "finished": bool(finished),
-                "timeline": timeline, "updated_at": made or now(),
+                "timeline": f"youtube:{post['id']}" if timeline == "youtube" else timeline, "updated_at": made or now(),
                 "device": device, "player": player})
         out = self.get(post)
         # On the stream (v0.34), for the media coordinator to copy to Jellyfin and TubeArchivist: which item, and the

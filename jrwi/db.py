@@ -109,6 +109,12 @@ CREATE TABLE IF NOT EXISTS ta_videos (
 );
 
 -- Which episodes each Just Rolled With It post is about, matched by hand (0.18.0, contract v0.36): see rolled.py
+-- Which YouTube video an episode with several plays (0.24.0): the user's pick, or NULL to let the archiver choose,
+-- and YouTube versions found in TubeArchivist that the user turned down for it
+CREATE TABLE IF NOT EXISTS youtube_choice (
+    item_id INTEGER PRIMARY KEY, youtube_id TEXT, rejected TEXT DEFAULT '[]', at TEXT
+);
+
 CREATE TABLE IF NOT EXISTS rolled_links (
     rolled_post INTEGER, episode_post INTEGER, at TEXT, PRIMARY KEY (rolled_post, episode_post)
 );

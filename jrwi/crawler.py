@@ -218,6 +218,7 @@ class Archiver:
             handover.find_in_ta(self.db, self.paths, self.s, self.status, self.stop_event)
             handover.run(self.db, self.paths, self.s, self.status, self.stop_event)
             self.line_up()
+            handover.measure_others(self.db, self.paths, self.s, self.stop_event)
             self.status.begin("finishing")
             organize.classify_all(self.db)
             organize.reorganize(self.db, self.paths)
@@ -550,9 +551,11 @@ class Archiver:
             old = primary.get("sync") or {}
             if not video:
                 # A YouTube-only video: lined up against TubeArchivist's copy, when it has one
-                yt = handover.youtube_version(members) if ta.configured else None
+                yt = handover.youtube_version(members, self.db) if ta.configured else None
                 key = {"video_post": yt[0]["id"], "audio_post": audio[0], "audio_size": audio[1].get("size"),
                        "via": "TubeArchivist"} if yt else None
+                if key and len(handover.youtube_versions(members)) > 1:
+                    key["youtube_id"] = yt[1]["youtube_id"]   # which of the episode's YouTube videos (0.24.0)
                 if key and not all(old.get(k) == v for k, v in key.items()):
                     ta_pairs.append((primary, yt[1]["youtube_id"], audio, key))
                 continue

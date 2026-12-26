@@ -661,7 +661,7 @@ class Transcripts:
                     return {"path": str(f), "timeline": part, "post_id": m["id"], "size": f.stat().st_size,
                             "duration": media.get("duration")}
         from .handover import youtube_version
-        yt = youtube_version(members)
+        yt = youtube_version(members, self.db)
         if not yt:
             return None
         yid = yt[1]["youtube_id"]
@@ -704,7 +704,7 @@ class Transcripts:
 
     def why_no_sound(self, members: list[dict]) -> str:
         from .handover import youtube_version
-        yt = youtube_version(members)
+        yt = youtube_version(members, self.db)
         if not yt:
             return "it has no audio or video in the archive, and no YouTube video"
         _, why = self.ta_video(yt[1]["youtube_id"])
@@ -746,7 +746,7 @@ class Transcripts:
         """Whether the episode's sound would be TubeArchivist's copy, and TubeArchivist couldn't be asked about it
         just now (as opposed to not having it)."""
         from .handover import youtube_version
-        yt = youtube_version(members)
+        yt = youtube_version(members, self.db)
         if not yt:
             return False
         video, _ = self.ta_video(yt[1]["youtube_id"])

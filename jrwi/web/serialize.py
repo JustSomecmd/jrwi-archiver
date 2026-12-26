@@ -10,7 +10,7 @@ from bs4 import BeautifulSoup
 from bs4.element import PreformattedString
 
 from ..config import Paths
-from .. import rolled as rolled_mod
+from .. import handover, rolled as rolled_mod
 from ..organize import audio_art_rel
 from ..db import Db
 from ..organize import TAB_NAMES, TABS, is_audio_post
@@ -112,23 +112,28 @@ class Serializer:
                 return {"post_id": m["id"], "jellyfin_path": str(self.paths.media / v["path"]),
                         "url": f"/api/video/{m['id']}", "height": v.get("height"), "size": v.get("size"),
                         "duration": v.get("duration")}
-        for m in members:
-            for e in m["embeds"] or []:
-                if e.get("kind") == "youtube" and e.get("youtube_id"):
-                    out = {"post_id": m["id"], "youtube_id": e["youtube_id"], "youtube_url": e["url"],
-                           "duration": m["duration"]}
-                    # The site doesn't show a YouTube video's length; TubeArchivist does, and its copy's size (0.14.9)
-                    ta = self.db.one("SELECT duration, size FROM youtube_videos WHERE youtube_id=?", (e["youtube_id"],))
-                    if ta:
-                        out["duration"] = out["duration"] or ta["duration"]
-                        if ta["size"]:
-                            out["size"] = ta["size"]
-                    # The item's archived video was deleted because TubeArchivist has this one (contract v0.15)
-                    done = next((x for x in members if (x.get("handover") or {}).get("status") == "done"), None)
-                    if done:
-                        out["handed_over"] = {"at": done["handover"].get("at"), "post_id": done["id"]}
-                    return out
-        return None
+        # The YouTube video the episode plays, when it has several: the user's pick, else one TubeArchivist has, else
+        # the closest in length to its other versions, else the newest (0.24.0)
+        found = handover.youtube_version(members, self.db)
+        if not found:
+            return None
+        m, e = found
+        out = {"post_id": m["id"], "youtube_id": e["youtube_id"], "youtube_url": e["url"],
+               "duration": m["duration"]}
+        # The site doesn't show a YouTube video's length; TubeArchivist does, and its copy's size (0.14.9)
+        ta = self.db.one("SELECT duration, size FROM youtube_videos WHERE youtube_id=?", (e["youtube_id"],))
+        own = next((x for x in m["embeds"] or [] if x.get("kind") == "youtube" and x.get("youtube_id")), None)
+        if e is not own or e.get("found_in"):
+            out["duration"] = None   # the post's length is its first video's, not this one's (0.24.0)
+        if ta:
+            out["duration"] = out["duration"] or ta["duration"]
+            if ta["size"]:
+                out["size"] = ta["size"]
+        # The item's archived video was deleted because TubeArchivist has this one (contract v0.15)
+        done = next((x for x in members if (x.get("handover") or {}).get("status") == "done"), None)
+        if done:
+            out["handed_over"] = {"at": done["handover"].get("at"), "post_id": done["id"]}
+        return out
 
     def _audio(self, members: list[dict]) -> dict | None:
         for m in members:
@@ -153,7 +158,8 @@ class Serializer:
         if not video or not audio:
             return None
         s = primary.get("sync") or {}
-        if s.get("video_post") == video["post_id"] and s.get("audio_post") == audio["post_id"] and s.get("checked"):
+        if s.get("video_post") == video["post_id"] and s.get("audio_post") == audio["post_id"] and s.get("checked") \
+                and s.get("youtube_id", video.get("youtube_id")) == video.get("youtube_id"):
             return {"offset": s["offset"], "checked": True}
         return {"offset": 0.0, "checked": False}
 

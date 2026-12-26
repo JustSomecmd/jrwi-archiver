@@ -1927,7 +1927,8 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
         if not p:
             raise HTTPException(404, "No such post")
         return render(request, "admin_item.html", p=p, shows=db.q("SELECT id, name FROM shows ORDER BY sort"),
-                      tabs=TABS, queued=queued, st=status_obj(), ho=handover_of(p), error=error, tx=transcript_of(p),
+                      tabs=TABS, queued=queued, st=status_obj(), ho=handover_of(p), yt=youtube_of(p), error=error,
+                      tx=transcript_of(p),
                       imported=imported, tx_error=tx_error, kept=bool(kept),
                       date_line=None if p.get("published") else debug.date_line(paths, p))
 
@@ -2017,6 +2018,56 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
         h = holder["handover"]
         return {"post": holder, "h": h, "text": handover.STATUSES.get(h.get("status"), ""),
                 "gone": bool(holder.get("site_gone")), "tolerance": handover.TOLERANCE}
+
+    def youtube_of(p: dict) -> dict | None:
+        """The episode's YouTube videos for its admin page (0.24.0), when it has more than one or one was found in
+        TubeArchivist: which it plays and why, each with whether TubeArchivist has it, its length and its gap."""
+        primary = ser.primary_of(p["id"]) or p
+        members = ser.members(primary)
+        versions = handover.ranked(db, members)
+        if not versions or (len(versions) == 1 and not versions[0]["embed"].get("found_in")
+                            and not handover.choice(db, primary["id"])["youtube_id"]):
+            return None
+        out = []
+        for n, v in enumerate(versions):
+            h = db.post(v["post"]["id"]).get("handover") or {}
+            shift = h.get("yt_shift") if h.get("youtube_post") == v["post"]["id"] and h.get("yt_shift_checked") else None
+            out.append({"youtube_id": v["youtube_id"], "url": v["embed"].get("url"), "post": v["post"],
+                        "in_ta": v["in_ta"], "lacks": handover.ta_lacks(db, v["youtube_id"]),
+                        "duration": v["duration"], "published": v["published"], "used": n == 0,
+                        "found_in": v["embed"].get("found_in"), "found_by": v["embed"].get("found_by"),
+                        "shift": shift})
+        return {"item_id": primary["id"], "versions": out, "why": versions[0].get("why"),
+                "picked": handover.choice(db, primary["id"])["youtube_id"], "ref": handover.reference_length(members)}
+
+    @app.post("/admin/items/{post_id}/youtube", dependencies=[Depends(web_auth)])
+    def admin_item_youtube(post_id: int, choice: str = Form(...), youtube_id: str = Form("")):
+        """Which YouTube video the episode plays (0.24.0): use (this one), auto (leave it to the archiver), or
+        reject (a video found in TubeArchivist that isn't this episode's)."""
+        p = db.post(post_id)
+        if not p:
+            raise HTTPException(404, "No such post")
+        primary = ser.primary_of(post_id) or p
+        members = ser.members(primary)
+        ids = {e["youtube_id"] for _, e in handover.youtube_versions(members)}
+        try:
+            if choice == "auto":
+                handover.pick(db, primary["id"], None)
+            elif choice == "use":
+                if youtube_id not in ids:
+                    raise ValueError("that isn't one of this episode's YouTube videos")
+                handover.pick(db, primary["id"], youtube_id)
+            elif choice == "reject":
+                handover.reject(db, members, youtube_id)
+            else:
+                raise ValueError("unknown choice")
+        except ValueError as e:
+            return RedirectResponse(f"/admin/items/{post_id}?error={quote(str(e))}#youtube", 303)
+        db.event("youtube_changed", "The YouTube video this episode plays was set" if choice == "use" else
+                 "The YouTube video this episode plays is the archiver's pick" if choice == "auto" else
+                 f"YouTube video {youtube_id} was taken off", primary["id"], primary["title"] or "",
+                 {"item_id": primary["id"], "youtube_id": youtube_id or None, "choice": choice})
+        return RedirectResponse(f"/admin/items/{post_id}#youtube", 303)
 
     @app.post("/admin/items/{post_id}/handover", dependencies=[Depends(web_auth)])
     def admin_item_handover(post_id: int, choice: str = Form(...)):

@@ -124,6 +124,10 @@ When an episode times badly, **Debug data** on its admin page downloads what the
 
 On a graphics card it hears in batches of 16 (`--batch`); on a processor, several ten-minute pieces at once (`--workers`, with `--threads` each), which the pieces allow as each is heard on its own. The episode's sound is downloaded to `jrwi_hear_cache` and deleted once sent (`--keep` keeps it).
 
+### Episodes with several YouTube videos
+
+Some episodes have two YouTube videos: an unlisted first upload a post still links, and the public re-upload a later post links. The episode plays the one TubeArchivist has; when it has both, the one closest in length to the episode's audio, then the newest. The episode's admin page lists them all and lets you pick, and the others stay playable, lined up with it. When TubeArchivist can't get any of an episode's videos, the archiver looks for its re-upload there by title. Since 0.24.0.
+
 ### Pinned posts
 
 The posts the site pins stay at the top of Home, whichever way it's sorted, and `GET /api/feed` gives them first too. A post the site unpins is unpinned at the next check. Since 0.23.0.

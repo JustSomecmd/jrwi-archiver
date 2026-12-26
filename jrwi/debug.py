@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qsl, quote, quote_plus, urlparse
 
+from . import handover
 from .crawler import read_gz
 from .site import parse as P
 
@@ -261,7 +262,11 @@ def write_zip(target: Path, *, db, paths, post: dict, primary: dict, members: li
                          if youtube else [],
                          "ta_videos": rows(f"SELECT * FROM ta_videos WHERE youtube_id IN ({ymarks})", youtube)
                          if youtube else [],
-                         "ta_find": db.setting("ta_find"), "ta_status": db.setting("ta_status")},
+                         "ta_find": db.setting("ta_find"), "ta_status": db.setting("ta_status"),
+                         "choice": rows("SELECT * FROM youtube_choice WHERE item_id=?", [primary["id"]]),
+                         "ranked": [{"youtube_id": v["youtube_id"], "post_id": v["post"]["id"], "in_ta": v["in_ta"],
+                                     "duration": v["duration"], "published": v["published"], "why": v.get("why")}
+                                    for v in (handover.ranked(db, members) if members else [])]},
         "podcast-feed.json": rows(f"SELECT * FROM feed_items WHERE post_id IN ({marks})", ids),
         "events.json": rows(f"SELECT * FROM events WHERE post_id IN ({marks}) ORDER BY id DESC LIMIT 200", ids),
         "shows-and-tags.json": {

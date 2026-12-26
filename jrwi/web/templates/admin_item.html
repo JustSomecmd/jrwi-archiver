@@ -84,6 +84,36 @@
   {% endif %}
 </div>
 {% endif %}
+{% if yt %}
+<div class="panel" id="youtube">
+  <h3>The episode's YouTube videos</h3>
+  {% if error and not ho %}<p class="error small">{{ error }}</p>{% endif %}
+  <p class="small">It plays <b>{{ yt.versions[0].youtube_id }}</b>{% if yt.why %}: {{ yt.why }}{% endif %}.
+    The others stay playable, each in its own timing.</p>
+  <table class="small">
+    <tr><th>Video</th><th>TubeArchivist</th><th>Length</th><th>Gap</th><th></th></tr>
+    {% for v in yt.versions %}
+    <tr><td>{% if v.used %}<b>{% endif %}<a href="{{ link(v.url) }}" target="_blank" rel="noopener">{{ v.youtube_id }}</a>{% if v.used %}</b>{% endif %}<br>
+        <span class="muted">{% if v.found_in == 'tubearchivist' %}found in TubeArchivist by {{ v.found_by or 'its title' }}{% else %}<a href="/items/{{ v.post.id }}">{{ v.post.title }}</a>{% endif %}{% if v.published %}, {{ v.published[:10] }}{% endif %}</span></td>
+      <td>{{ 'has it' if v.in_ta else ('not there' if v.lacks else 'not asked yet') }}</td>
+      <td>{{ human_duration(v.duration) if v.duration else '?' }}</td>
+      <td>{% if v.used %}<span class="muted">plays</span>{% elif v.shift is not none %}{{ '%+.1f' | format(v.shift) }} s{% else %}<span class="muted">not measured</span>{% endif %}</td>
+      <td>{% if not v.used or not yt.picked %}<form method="post" action="/admin/items/{{ p.id }}/youtube" style="display:inline">
+          <input type="hidden" name="youtube_id" value="{{ v.youtube_id }}"><input type="hidden" name="choice" value="use">
+          <button class="ghost small">{{ 'Keep this one' if v.used else 'Use this one' }}</button></form>{% endif %}
+        {% if v.found_in == 'tubearchivist' %}<form method="post" action="/admin/items/{{ p.id }}/youtube" style="display:inline"
+          data-confirm="Take this YouTube video off the episode? It won't be matched to it again.">
+          <input type="hidden" name="youtube_id" value="{{ v.youtube_id }}"><input type="hidden" name="choice" value="reject">
+          <button class="ghost small">Not this episode</button></form>{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+  {% if yt.picked %}
+  <form method="post" action="/admin/items/{{ p.id }}/youtube" style="margin-top:.6rem"><input type="hidden" name="choice" value="auto">
+    <button class="ghost">Let the archiver choose</button>
+    <div class="muted small">It then plays one TubeArchivist has, the closest in length{% if yt.ref %} to {{ human_duration(yt.ref) }}{% endif %}, else the newest.</div></form>
+  {% endif %}
+</div>
+{% endif %}
 <div class="panel" id="transcripts">
   <h3>Transcript</h3>
   {% if not tx %}

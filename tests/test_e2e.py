@@ -1049,7 +1049,7 @@ def test_api_for_the_apps(app, client):
     """Contract v0.17: tags, the feed, Continue watching, Stop, the archive's stats, and the ping saying it has them."""
     from jrwi import CONTRACT, FEATURES
     ping = TestClient(app).get("/api/ping").json()   # needs no token
-    assert ping["contract"] == CONTRACT == "0.40" and set(ping["features"]) == set(FEATURES)
+    assert ping["contract"] == CONTRACT == "0.41" and set(ping["features"]) == set(FEATURES)
     assert {"post_progress", "tags", "continue", "stop", "feed", "stats"} <= set(ping["features"])
 
     # Tags: listed with counts, picked by name whatever the capitals, and found by q
@@ -2401,3 +2401,103 @@ def test_up_next(app, client):
         db.x("DELETE FROM up_next_hidden")
         for r in saved:
             db.x(f"INSERT INTO progress ({', '.join(r)}) VALUES ({', '.join('?' * len(r))})", list(r.values()))
+
+
+def test_episode_with_several_youtube_videos(app, client, monkeypatch):
+    """An episode whose first post embeds an unlisted video TubeArchivist can't get and whose later post embeds the
+    public re-upload (Apotheosis #1, 2026-12-26) plays the re-upload; the user can pick; either ID finds it; each
+    keeps its own timeline; and a YouTube-only episode's re-upload is found in TubeArchivist (0.24.0)."""
+    from jrwi import handover
+    from jrwi.tubearchivist import TubeArchivist
+    db, archiver = app.state.db, app.state.archiver
+    base = {"show_id": "riptide", "tab": "episodes", "status": "complete", "locked": 0, "media": {}, "episode": 901}
+    rows = [
+        {**base, "id": 990001, "path_kind": "video_embeds", "title": "Far Shore | JRWI Test Episode 901 (Video)",
+         "published": "2022-01-26", "embeds": [{"kind": "youtube", "youtube_id": "OLDunlstAA",
+                                                "url": "https://www.youtube.com/watch?v=OLDunlstAA"}]},
+        {**base, "id": 990002, "path_kind": "video_embeds", "title": "Far Shore | Just Roll With It: Test #901",
+         "published": "2022-07-18", "pair_id": 990001,
+         "embeds": [{"kind": "youtube", "youtube_id": "NEWpublcBB", "url": "https://www.youtube.com/watch?v=NEWpublcBB"}]},
+        {**base, "id": 990003, "path_kind": "audio", "title": "Far Shore | JRWI Test Episode 901 (Audio)",
+         "published": "2022-01-26", "pair_id": 990001, "embeds": [],
+         "media": {"audio": {"path": "posts/990003/missing.m4a", "duration": 1000.0}}},
+    ]
+    web = TestClient(app)
+    web.post("/login", data={"password": "test-password"})
+    try:
+        for r in rows:
+            db.upsert("posts", "id", r)
+        # TubeArchivist was asked about both: it can't get the unlisted one, and has the re-upload
+        db.x("INSERT INTO youtube_videos (youtube_id, duration, size, checked_at, channel_id) VALUES "
+             "('OLDunlstAA', NULL, NULL, '2026-12-26T00:00:00+00:00', NULL), "
+             "('NEWpublcBB', 1080.0, 5000, '2026-12-26T00:00:00+00:00', 'UCjrwi')")
+        item = client.get("/api/items/990001").json()
+        assert item["video"]["youtube_id"] == "NEWpublcBB" and item["video"]["post_id"] == 990002
+        assert item["video"]["duration"] == 1080.0
+        ids = {v: client.get(f"/api/items?youtube_id={v}").json()["items"] for v in ("OLDunlstAA", "NEWpublcBB")}
+        assert [i["id"] for i in ids["OLDunlstAA"]] == [990001] == [i["id"] for i in ids["NEWpublcBB"]]
+        page = web.get("/admin/items/990001").text
+        assert "The episode's YouTube videos" in page and "TubeArchivist has it" in page and "not there" in page
+        # The user's pick wins; "Let the archiver choose" gives it back
+        web.post("/admin/items/990001/youtube", data={"choice": "use", "youtube_id": "OLDunlstAA"})
+        assert client.get("/api/items/990001").json()["video"]["youtube_id"] == "OLDunlstAA"
+        assert "Let the archiver choose" in web.get("/admin/items/990001").text
+        assert web.post("/admin/items/990001/youtube", data={"choice": "use", "youtube_id": "ELSEWHEREx"},
+                        follow_redirects=False).headers["location"].startswith("/admin/items/990001?error=")
+        # Each its own timeline: the re-upload's post, 5 s later than the played one once measured
+        db.update("posts", "id", 990002, {"handover": {"youtube_post": 990002, "yt_shift": 5.0, "yt_shift_checked": True,
+                                                       "other_youtube_id": "NEWpublcBB"}})
+        client.put("/api/progress/990002", json={"position": 105.0, "duration": 1085.0, "finished": False})
+        assert client.get("/api/progress/990001").json()["position"] == 100.0
+        assert client.get("/api/progress/990002").json()["position"] == 105.0
+        assert db.post(990001) and db.one("SELECT timeline FROM progress WHERE post_id=990001")["timeline"] == "youtube:990002"
+        web.post("/admin/items/990001/youtube", data={"choice": "auto"})
+        assert client.get("/api/items/990001").json()["video"]["youtube_id"] == "NEWpublcBB"
+        db.update("posts", "id", 990002, {"handover": None})
+        # Both in TubeArchivist: the one closest in length to the audio (1000 s), then the newest
+        db.x("UPDATE youtube_videos SET duration=990.0, channel_id='UCjrwi' WHERE youtube_id='OLDunlstAA'")
+        assert client.get("/api/items/990001").json()["video"]["youtube_id"] == "OLDunlstAA"
+        db.x("UPDATE youtube_videos SET duration=1080.0 WHERE youtube_id='OLDunlstAA'")
+        assert client.get("/api/items/990001").json()["video"]["youtube_id"] == "NEWpublcBB"
+        # The other one is lined up with the one played, through TubeArchivist's copies, once
+        settings = {**db.settings(), "ta_url": "http://ta.invalid", "ta_token": "t"}
+        monkeypatch.setattr(TubeArchivist, "video", lambda self, yid: {"youtube_id": yid, "player": {"duration": 1080.0},
+                                                                     "media_url": f"/media/{yid}.mp4"})
+        seen = []
+        monkeypatch.setattr(handover, "find_offset", lambda a, b, *x, **k: seen.append((a, b)) or
+                            {"offset": -3.5, "checked": True, "score": 1.0})
+        assert handover.measure_others(db, archiver.paths, settings) == 1
+        assert seen[0][0].endswith("NEWpublcBB.mp4") and seen[0][1].endswith("OLDunlstAA.mp4")
+        h = db.post(990001)["handover"]
+        assert h["youtube_post"] == 990001 and h["yt_shift"] == -3.5 and "youtube_id" not in h
+        assert handover.measure_others(db, archiver.paths, settings) == 0   # once per pair of copies
+        client.put("/api/progress/990002", json={"position": 200.0, "duration": 1080.0, "finished": False})
+        assert client.get("/api/progress/990001").json()["position"] == 196.5
+        assert "-3.5 s" in web.get("/admin/items/990001").text
+        db.update("posts", "id", 990001, {"handover": None})
+        # A YouTube-only episode whose only video TubeArchivist can't get: its re-upload is found there by title
+        db.x("UPDATE youtube_videos SET duration=NULL, channel_id=NULL WHERE youtube_id='OLDunlstAA'")
+        db.x("DELETE FROM posts WHERE id=990002")
+        for yid in ("KNOWN1ytAA", "KNOWN2ytBB"):   # two of the site's YouTube posts came from this channel
+            db.x("INSERT INTO youtube_videos (youtube_id, duration, channel_id) VALUES (?, 60, 'UCjrwi')", (yid,))
+        listing = [{"youtube_id": "REUPLOADcc", "title": "Far Shore | Just Roll With It: Test #901",
+                    "player": {"duration": 1002.0}, "media_size": 99}]
+        monkeypatch.setattr(TubeArchivist, "channel_videos", lambda self, ch, page=1: (listing, False))
+        settings = {**db.settings(), "ta_url": "http://ta.invalid", "ta_token": "t"}
+        assert handover.find_in_ta(db, archiver.paths, settings)["found"] == 1
+        found = [e for e in db.post(990001)["embeds"] if e.get("found_in") == "tubearchivist"]
+        assert [e["youtube_id"] for e in found] == ["REUPLOADcc"] and not db.post(990001).get("handover")
+        assert client.get("/api/items/990001").json()["video"]["youtube_id"] == "REUPLOADcc"
+        # Turned down: taken off, the old one plays again, and it isn't found again
+        web.post("/admin/items/990001/youtube", data={"choice": "reject", "youtube_id": "REUPLOADcc"})
+        assert client.get("/api/items/990001").json()["video"]["youtube_id"] == "OLDunlstAA"
+        assert handover.find_in_ta(db, archiver.paths, settings)["found"] == 0
+    finally:
+        db.x("DELETE FROM posts WHERE id IN (990001, 990002, 990003)")
+        db.x("DELETE FROM progress WHERE post_id IN (990001, 990002, 990003)")
+        db.x("DELETE FROM youtube_choice WHERE item_id=990001")
+        db.x("DELETE FROM youtube_videos WHERE youtube_id IN ('OLDunlstAA', 'NEWpublcBB', 'REUPLOADcc', 'KNOWN1ytAA', "
+             "'KNOWN2ytBB')")
+        db.x("DELETE FROM ta_videos")
+        db.set_setting("ta_listing", {})
+        db.set_setting("ta_find", None)
