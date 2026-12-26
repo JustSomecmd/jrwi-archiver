@@ -1049,7 +1049,7 @@ def test_api_for_the_apps(app, client):
     """Contract v0.17: tags, the feed, Continue watching, Stop, the archive's stats, and the ping saying it has them."""
     from jrwi import CONTRACT, FEATURES
     ping = TestClient(app).get("/api/ping").json()   # needs no token
-    assert ping["contract"] == CONTRACT == "0.39" and set(ping["features"]) == set(FEATURES)
+    assert ping["contract"] == CONTRACT == "0.40" and set(ping["features"]) == set(FEATURES)
     assert {"post_progress", "tags", "continue", "stop", "feed", "stats"} <= set(ping["features"])
 
     # Tags: listed with counts, picked by name whatever the capitals, and found by q
@@ -1070,7 +1070,7 @@ def test_api_for_the_apps(app, client):
     # The feed: whole posts with their first two comments and their progress, in the web feed's order
     feed = client.get("/api/feed?page_size=50").json()
     ids = [p["id"] for p in feed["items"]]
-    assert ids == [p["id"] for p in client.get("/api/posts?page_size=50").json()["items"]]
+    assert ids == [p["id"] for p in client.get("/api/posts?page_size=50&pinned_first=true").json()["items"]]
     assert feed["page_size"] == 50 and client.get("/api/feed?page_size=500").json()["page_size"] == 50
     by_id = {p["id"]: p for p in feed["items"]}
     p299 = by_id[299]
@@ -1079,7 +1079,31 @@ def test_api_for_the_apps(app, client):
     assert p299["top_comments"][0]["author"]["name"] == "Sam" and p299["progress"] is None
     assert by_id[300]["top_comments"][0]["pinned"] and by_id[300]["progress"]["post_id"] == 300
     assert [p["id"] for p in client.get("/api/feed?tag=Art").json()["items"]] == [290]
-    assert client.get("/api/feed?order=asc&page_size=50").json()["items"][0]["id"] == ids[-1]
+    pins = [p["id"] for p in feed["items"] if p["pinned"]]
+    assert ids[:len(pins)] == pins
+    # Pinned posts head the feed whichever way it's sorted, in the web app and the API (0.23.0), and a pin the
+    # site no longer shows on its first page is taken off at the next check
+    old = ids[-1]
+    db = app.state.db
+    was = {r["id"] for r in db.q("SELECT id FROM posts WHERE pinned = 1")}
+    try:
+        db.x("UPDATE posts SET pinned = 1 WHERE id = ?", (old,))
+        assert client.get("/api/feed?page_size=5").json()["items"][0]["id"] in pins + [old]
+        assert old in [p["id"] for p in client.get("/api/feed?page_size=50").json()["items"][:len(pins) + 1]]
+        asc = [p["id"] for p in client.get("/api/feed?order=asc&page_size=50").json()["items"]]
+        assert set(asc[:len(pins) + 1]) == set(pins) | {old}
+        assert client.get("/api/posts?page_size=50").json()["items"][0]["id"] != old   # plain lists keep their order
+        assert client.get("/api/posts?page_size=50&pinned_first=true").json()["items"][0]["pinned"]
+        web = TestClient(app)
+        web.post("/login", data={"password": "test-password"})
+        home = web.get("/").text
+        assert home.index(f'/items/{old}"') < home.index(f'/items/{ids[len(pins)]}"')
+        app.state.archiver.run_check()
+        assert {r["id"] for r in db.q("SELECT id FROM posts WHERE pinned = 1")} == was
+    finally:
+        db.x("UPDATE posts SET pinned = 0 WHERE id = ?", (old,))
+        for i in was:
+            db.x("UPDATE posts SET pinned = 1 WHERE id = ?", (i,))
 
     # Continue watching: the web app's row, each with its progress in the version played last
     client.put("/api/progress/287", json={"position": 12.0, "duration": 20.0, "finished": False})

@@ -310,7 +310,7 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
         return {"items": [(one or ser.summary)(r) for r in rows], "page": page, "page_size": page_size, "total": total}
 
     def item_query(show=None, tab=None, kind=None, q=None, order="desc", include_locked=False,
-                   separate=False, youtube_id=None, season=None, tag=None) -> tuple[str, list]:
+                   separate=False, youtube_id=None, season=None, tag=None, pinned_first=False) -> tuple[str, list]:
         """Items group an episode's versions under its main post. separate=True lists every post on its own.
         For items, q and tag look at the main post, as its tags are the item's (contract v0.17)."""
         where, args = ([] if separate else ["pair_id IS NULL"]) + ["status != 'gone'"], []
@@ -364,6 +364,9 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
                         f"published {direction}, id {direction}")
         else:
             order_by = f"published {direction}, id {direction}"
+        if pinned_first:
+            # The site's pinned posts head its feed, whichever way it's sorted (0.23.0)
+            order_by = "pinned DESC, " + order_by
         return f"SELECT * FROM posts WHERE {' AND '.join(where)} ORDER BY {order_by}", args
 
     def post_out(row: dict, full: bool = False) -> dict:
@@ -468,9 +471,9 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
     @app.get("/api/items", dependencies=[Depends(api_auth)])
     def api_items(q: str | None = None, show: str | None = None, tab: str | None = None, kind: str | None = None,
                   order: str = "desc", page: int = 1, page_size: int = 50, include_locked: bool = False,
-                  youtube_id: str | None = None, tag: str | None = None):
+                  youtube_id: str | None = None, tag: str | None = None, pinned_first: bool = False):
         sql, args = item_query(show=show, tab=tab, kind=kind, q=q, order=order, include_locked=include_locked,
-                               youtube_id=youtube_id, tag=tag)
+                               youtube_id=youtube_id, tag=tag, pinned_first=pinned_first)
         return paged(sql, args, page, page_size, one=item_out)
 
     @app.get("/api/latest", dependencies=[Depends(api_auth)])
@@ -589,9 +592,9 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
     @app.get("/api/posts", dependencies=[Depends(api_auth)])
     def api_posts(q: str | None = None, show: str | None = None, tab: str | None = None, order: str = "desc",
                   page: int = 1, page_size: int = 50, include_locked: bool = False, youtube_id: str | None = None,
-                  tag: str | None = None):
+                  tag: str | None = None, pinned_first: bool = False):
         sql, args = item_query(show=show, tab=tab, q=q, order=order, include_locked=include_locked, separate=True,
-                               youtube_id=youtube_id, tag=tag)
+                               youtube_id=youtube_id, tag=tag, pinned_first=pinned_first)
         return paged(sql, args, page, page_size, post_out)
 
     @app.get("/api/posts/{post_id}", dependencies=[Depends(api_auth)])
@@ -613,7 +616,8 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
     def api_feed_posts(q: str | None = None, tag: str | None = None, order: str = "desc", page: int = 1,
                        page_size: int = 20, include_locked: bool = False):
         """The archive's feed, a page at a time, as the web app's Home shows it (contract v0.17)."""
-        sql, args = item_query(q=q, tag=tag, order=order, include_locked=include_locked, separate=True)
+        sql, args = item_query(q=q, tag=tag, order=order, include_locked=include_locked, separate=True,
+                               pinned_first=True)
         return paged(sql, args, page, min(page_size, 50), feed_post)
 
     @app.get("/api/continue", dependencies=[Depends(api_auth)])
@@ -1174,7 +1178,7 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
              tag: str | None = None):
         order = "asc" if order == "asc" else "desc"
         q, tag = (q or "").strip(), (tag or "").strip()
-        rows_sql, args = item_query(q=q, tag=tag, order=order, include_locked=locked, separate=True)
+        rows_sql, args = item_query(q=q, tag=tag, order=order, include_locked=locked, separate=True, pinned_first=True)
         total = db.one(f"SELECT COUNT(*) AS n FROM ({rows_sql})", args)["n"]
         rows = db.q(f"{rows_sql} LIMIT 20 OFFSET ?", args + [(max(1, page) - 1) * 20])
         posts = []

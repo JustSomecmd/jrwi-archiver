@@ -124,6 +124,10 @@ When an episode times badly, **Debug data** on its admin page downloads what the
 
 On a graphics card it hears in batches of 16 (`--batch`); on a processor, several ten-minute pieces at once (`--workers`, with `--threads` each), which the pieces allow as each is heard on its own. The episode's sound is downloaded to `jrwi_hear_cache` and deleted once sent (`--keep` keeps it).
 
+### Pinned posts
+
+The posts the site pins stay at the top of Home, whichever way it's sorted, and `GET /api/feed` gives them first too. A post the site unpins is unpinned at the next check. Since 0.23.0.
+
 ### The site's background
 
 The site lays a dice pattern under its members' pages, set by a small script on each page. Each check saves that picture with the site's logo, and the web app shows it under its own pages, placed as the site places it. Settings has a box to turn it off. Since 0.21.0. Since 0.22.0 posts are see-through over it, as on the site, and apps get the picture and how it's placed from `GET /api/site`.

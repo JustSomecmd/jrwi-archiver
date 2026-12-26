@@ -322,6 +322,7 @@ class Archiver:
         window = (datetime.now(timezone.utc) - timedelta(days=days)).date().isoformat() if days else None
         oldest: str | None = None
         first_soup = None
+        page_one_pins: list[int] | None = None
         while url:
             if url in visited:
                 break
@@ -341,11 +342,15 @@ class Archiver:
                 self.save_tags(P.parse_tags(soup))
                 organize.merge_show_menu(self.db, P.parse_show_menu(soup, final))
             frames = P.find_post_frames(soup)
+            if page_no == 1 and frames:
+                page_one_pins = []
             for frame in frames:
                 card = P.parse_card(frame, final)
                 if not card or card["id"] in seen_ids:
                     continue
                 seen_ids.add(card["id"])
+                if page_no == 1 and card["pinned"] and page_one_pins is not None:
+                    page_one_pins.append(card["id"])
                 pills = card.pop("tag_pills", [])
                 for t in pills:
                     self.db.upsert("tags", "id", {"id": str(t["id"]), "name": t["name"]})
@@ -363,6 +368,11 @@ class Archiver:
                         known_streak += 1
                 if card.get("published") and not card["pinned"]:
                     oldest = min(oldest or card["published"], card["published"])
+            if page_no == 1 and page_one_pins is not None:
+                # The site shows its pinned posts first on the feed's first page, so a post pinned in the archive
+                # that isn't pinned there now was unpinned, even if a check doesn't read back far enough to see it
+                marks = ",".join("?" * len(page_one_pins)) or "NULL"
+                self.db.x(f"UPDATE posts SET pinned = 0 WHERE pinned = 1 AND id NOT IN ({marks})", page_one_pins)
             going_back = incremental and window and known_streak >= STOP_AFTER_KNOWN
             self.status.set(detail=f"Page {page_no}: {len(seen_ids)} posts read, {new_posts} new"
                                    + (f"; reading back {days} days for posts added with an older date" if going_back else ""))
