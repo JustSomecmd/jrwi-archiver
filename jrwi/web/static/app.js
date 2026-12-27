@@ -512,6 +512,8 @@ if (tBox && tToggle) {
   const followBtn = tBox.querySelector("[data-tfollow]");
   const cache = {};
   let shown = null, media = null, starts = [], rows = [], current = -1, follow = true;
+  // A long turn's parts (contract v0.42), per timed row: their starts and spans; the one being said is lit too
+  let parts = [], currentPart = null;
   const activeMedia = () => {
     const panes = [...document.querySelectorAll("[data-pane]")].filter((p) => !p.hidden);
     for (const p of panes) {
@@ -523,15 +525,27 @@ if (tBox && tToggle) {
   };
   const render = (data) => {
     linesEl.textContent = "";
-    starts = []; rows = []; current = -1;
+    starts = []; rows = []; current = -1; parts = []; currentPart = null;
     noteEl.textContent = data.aligned ? "" : "Not timed yet: the lines don't follow the sound.";
     noteEl.hidden = data.aligned;
     for (const l of data.lines) {
       const row = document.createElement("p");
       row.className = "tl" + (l.speaker ? "" : " note") + (data.aligned && l.start === null ? " untimed" : "");
       if (l.speaker) { const b = document.createElement("b"); b.textContent = l.speaker; row.append(b, " "); }
-      row.append(l.text);
+      const cut = data.aligned && l.start !== null && Array.isArray(l.parts) && l.parts.length > 1 ? l.parts : null;
+      const own = { starts: [], spans: [] };
+      if (cut) {
+        cut.forEach((p, k) => {   // "from" counts UTF-16 units, as slice does
+          const span = document.createElement("span");
+          span.className = "tp";
+          span.dataset.start = p.start;
+          span.textContent = l.text.slice(p.from, k + 1 < cut.length ? cut[k + 1].from : l.text.length);
+          own.starts.push(p.start); own.spans.push(span);
+          row.append(span);
+        });
+      } else row.append(l.text);
       if (data.aligned && l.start !== null) {
+        parts.push(own);
         row.dataset.start = l.start;
         row.title = "Play from here";
         starts.push(l.start); rows.push(row);
@@ -549,7 +563,25 @@ if (tBox && tToggle) {
   };
   const tick = () => {
     if (!media || tBox.hidden || !starts.length) return;
-    const i = lineAt(media.currentTime);
+    const t = media.currentTime;
+    const i = lineAt(t);
+    let span = null;
+    if (i >= 0 && parts[i].starts.length) {
+      let k = 0;
+      while (k + 1 < parts[i].starts.length && parts[i].starts[k + 1] <= t + 0.15) k++;
+      span = parts[i].spans[k];
+    }
+    if (span !== currentPart) {
+      if (currentPart) currentPart.classList.remove("now");
+      currentPart = span;
+      if (span) {
+        span.classList.add("now");
+        // A turn taller than the panel follows the part being said
+        if (follow && i === current && rows[i].offsetHeight > linesEl.clientHeight / 2) {
+          linesEl.scrollTop = span.offsetTop - linesEl.offsetTop - linesEl.clientHeight / 3;
+        }
+      }
+    }
     if (i === current) return;
     if (current >= 0) rows[current].classList.remove("now");
     current = i;
@@ -591,7 +623,7 @@ if (tBox && tToggle) {
     if (!tBox.hidden) setTimeout(load, 0);
   }));
   linesEl.addEventListener("click", (e) => {
-    const row = e.target.closest(".tl[data-start]");
+    const row = e.target.closest(".tp[data-start]") || e.target.closest(".tl[data-start]");
     if (!row || !media) return;
     if (media === yt) yt.seek(Number(row.dataset.start));
     else { media.currentTime = Number(row.dataset.start); media.play().catch(() => {}); }

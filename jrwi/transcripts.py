@@ -77,7 +77,8 @@ MODELS = ("base.en", "small.en", "medium.en")
 # Of how lines are read and matched: a change reads every transcript again and matches the words already heard to
 # the new lines, without hearing anything again. 2 (0.14.5): the early "Name: what they said" transcripts.
 # 3 (0.14.11): words after a pause start where they likely begin, and each episode's own pace (see settle).
-VERSION = 3
+# 4 (0.25.0): long turns are cut into parts, each with its own times (cut and part_times, contract v0.42).
+VERSION = 4
 # Claims on jobs (contract v0.28): how long a computer that's about to hear an episode keeps it, unless it renews
 CLAIM_MINUTES = 30
 CLAIM_MAX_MINUTES = 240
@@ -353,6 +354,159 @@ def settle(words: list) -> tuple[list, float]:
     return out, pace
 
 
+# Parts of a long turn (contract v0.42, the Tubedroid chat's suggestion 16): a turn is cut at the ends of its
+# sentences and at its paragraphs, so a player can light up where in it the sound is
+PART_MIN_WORDS = 4       # a shorter sentence joins the one after it ("Okay. Yeah. No, no." would flicker)
+PART_MAX_WORDS = 40      # a longer run without a full stop is cut at a comma, dash or ellipsis near its middle
+PART_LINE_WORDS = 12     # a turn of fewer spoken words isn't cut: it's read at a glance
+SENTENCE_END = re.compile(r"(?:[.?!…]+[\"'”’)\]]*)(?=\s)")
+SOFT_BREAK = re.compile(r"(?:,|;|:|…|\.\.\.|\s[-–—]|[–—])[\"'”’)\]]*(?=\s)")
+# With none of those, before a word that starts a clause, as long spoken sentences run on with "and"
+CLAUSE_WORD = re.compile(r"\s(?=(?:and|but|because|so|then|or|which|when|while)\s)", re.I)
+NOT_AN_END = re.compile(r"(?:^|\s)(?:mr|mrs|ms|dr|st|jr|sr|vs|etc|e\.g|i\.e|[a-z])\.$", re.I)
+
+
+def _spoken(text: str) -> int:
+    return len(tokens(text))
+
+
+def _soft_cuts(text: str, lo: int, hi: int) -> list[int]:
+    """Cut points in text[lo:hi], a run without a full stop that's too long: at the comma, dash or ellipsis nearest
+    its middle by spoken words (with none, before an "and", "but", "because" and the like), then the same for each
+    half."""
+    if _spoken(text[lo:hi]) <= PART_MAX_WORDS:
+        return []
+    half = _spoken(text[lo:hi]) / 2
+    best = None
+    for m in SOFT_BREAK.finditer(text, lo, hi):
+        at = m.end()
+        while at < hi and text[at].isspace():
+            at += 1
+        if lo < at < hi and not _inside_note(text, at):
+            score = abs(_spoken(text[lo:at]) - half)
+            if best is None or score < best[0]:
+                best = (score, at)
+    if best is None:
+        for m in CLAUSE_WORD.finditer(text, lo, hi):
+            at = m.end()
+            if lo < at < hi and not _inside_note(text, at):
+                score = abs(_spoken(text[lo:at]) - half)
+                if best is None or score < best[0]:
+                    best = (score, at)
+    if best is None:
+        return []
+    at = best[1]
+    return _soft_cuts(text, lo, at) + [at] + _soft_cuts(text, at, hi)
+
+
+def _inside_note(text: str, at: int) -> bool:
+    return any(m.start() < at < m.end() for m in UNSPOKEN.finditer(text))
+
+
+def cut(text: str) -> list[int]:
+    """Where a turn's parts begin, as indexes into its text (the first is 0), or [] when it isn't cut. Cut after
+    the end of a sentence and at each paragraph, never inside a note, with short sentences joined to the next one
+    (or the one before, at the end of a paragraph) and long runs cut at a comma or dash. Every cut is between two
+    words, so the parts' words are the turn's words."""
+    if _spoken(text) < PART_LINE_WORDS:
+        return []
+    # (where it begins, whether a paragraph begins there)
+    points: dict[int, bool] = {}
+    for m in SENTENCE_END.finditer(text):
+        if NOT_AN_END.search(text[:m.end()].rstrip("\"'”’)]")) and not text[m.start()] in "?!…":
+            continue
+        at = m.end()
+        while at < len(text) and text[at].isspace():
+            at += 1
+        if 0 < at < len(text) and not _inside_note(text, at):
+            points[at] = "\n" in text[m.end():at]
+    for m in re.finditer(r"\n\s*", text):
+        at = m.end()
+        if 0 < at < len(text) and not _inside_note(text, at):
+            points[at] = True
+    starts = [0] + sorted(points)
+    bounds = starts + [len(text)]
+    # Long runs without a full stop
+    more = []
+    for a, b in zip(bounds, bounds[1:]):
+        more += _soft_cuts(text, a, b)
+    for at in more:
+        points.setdefault(at, False)
+    starts = [0] + sorted(points)
+    paragraph = [True] + [points[s] for s in starts[1:]]
+    # Short ones join a neighbour: the one after, unless a paragraph begins there, then the one before
+    changed = True
+    while changed and len(starts) > 1:
+        changed = False
+        ends = starts[1:] + [len(text)]
+        for k, (a, b) in enumerate(zip(starts, ends)):
+            if _spoken(text[a:b]) >= PART_MIN_WORDS:
+                continue
+            after_ok = k + 1 < len(starts) and not paragraph[k + 1]
+            if after_ok:
+                del starts[k + 1], paragraph[k + 1]
+            elif k > 0:
+                del starts[k], paragraph[k]
+            elif k + 1 < len(starts):   # the first, before a paragraph: it still goes with what follows
+                del starts[k + 1], paragraph[k + 1]
+            else:
+                continue
+            changed = True
+            break
+    if len(starts) < 2:
+        return []
+    # Each part's spoken words must add up to the turn's, so their times can be read off the words matched
+    if sum(_spoken(text[a:b]) for a, b in zip(starts, starts[1:] + [len(text)])) != _spoken(text):
+        return []
+    return starts
+
+
+def utf16(text: str, at: int) -> int:
+    """An index into text in UTF-16 units, as JavaScript and Kotlin count, from Python's (in characters)."""
+    return len(text[:at].encode("utf-16-le")) // 2
+
+
+def part_times(text: str, at: list, k0: int, pace: float, start: float, end: float) -> list[dict] | None:
+    """The parts of a timed turn, from the times of its words (at[k0:...], None where a word wasn't heard): each
+    part from its first word heard, moved back by the pace for the words before it, to its last, moved on the same
+    way. A part none of whose words were heard joins the one before it (the first, the one after), so every part
+    has a time of its own. None when the turn isn't cut, or comes out as one part."""
+    starts = cut(text)
+    if not starts:
+        return None
+    parts = []
+    k = k0
+    for a, b in zip(starts, starts[1:] + [len(text)]):
+        n = _spoken(text[a:b])
+        heard = [j for j in range(k, k + n) if at[j] is not None]
+        if heard:
+            s = at[heard[0]][0] - (heard[0] - k) * pace
+            e = at[heard[-1]][1] + (k + n - 1 - heard[-1]) * pace
+            parts.append({"from": a, "start": s, "end": e})
+        elif parts:
+            pass                       # joins the one before: its text runs on to the next part's "from"
+        else:
+            parts.append({"from": a, "start": None, "end": None})
+        k += n
+    if parts and parts[0]["start"] is None:   # the first had nothing heard: it joins the one after
+        if len(parts) < 2:
+            return None
+        parts[1]["from"] = 0
+        parts.pop(0)
+    if len(parts) < 2:
+        return None
+    parts[0]["start"] = start
+    prev = start
+    for p in parts:
+        p["start"] = min(max(p["start"], prev), end)
+        prev = p["start"]
+    for i, p in enumerate(parts):
+        nxt = parts[i + 1]["start"] if i + 1 < len(parts) else end
+        p["end"] = end if i + 1 == len(parts) else max(p["start"], min(p["end"], nxt))
+    return [{"start": round(p["start"], 2), "end": round(p["end"], 2), "from": utf16(text, p["from"])}
+            for p in parts]
+
+
 def match(lines: list[dict], words: list) -> dict:
     """Each line's start and end from the words heard. Returns {"lines": [...], "placed", "unplaced", "found"}:
     "found" is the share of the transcript's words that were heard, which says whether it's this episode's."""
@@ -379,6 +533,7 @@ def match(lines: list[dict], words: list) -> dict:
             if lo <= hyp[b][1] <= hi and hi - lo < span * 1.5 + 30:
                 at[a] = hyp[b][1:]
     found = sum(1 for x in at if x is not None) / len(ref)
+    word_at = at   # (at is used for something else below)
     first_ref: dict[int, int] = {}
     last_ref: dict[int, int] = {}
     for k, (_, i) in enumerate(ref):
@@ -424,6 +579,10 @@ def match(lines: list[dict], words: list) -> dict:
             nxt = next_known[i]
             end = ends[i] if nxt is None else min(ends[i], max(starts[i], nxt))
             out[i]["start"], out[i]["end"] = round(starts[i], 2), round(end, 2)
+            if i in first:   # heard: a long turn's parts get times of their own (contract v0.42)
+                parts = part_times(out[i]["text"], word_at, first_ref[i], pace, out[i]["start"], out[i]["end"])
+                if parts:
+                    out[i]["parts"] = parts
     placed = sum(1 for x in out if x["start"] is not None)
     return {"lines": out, "placed": placed, "unplaced": len(out) - placed, "found": round(found, 3),
             "words": len(ref)}
@@ -1439,11 +1598,19 @@ class Transcripts:
         lines = []
         for l in stored["lines"]:
             s, e = l.get("start"), l.get("end")
+            parts = None
             if s is not None and stored.get("aligned"):
                 s, e = round(max(0.0, s + shift), 2), round(max(0.0, (e if e is not None else s) + shift), 2)
+                if l.get("parts"):   # (contract v0.42) moved the same way; the first keeps the line's start
+                    parts = [{"start": round(max(0.0, p["start"] + shift), 2),
+                              "end": round(max(0.0, p["end"] + shift), 2), "from": p["from"]} for p in l["parts"]]
+                    parts[0]["start"], parts[-1]["end"] = s, e
             else:
                 s = e = None
-            lines.append({"start": s, "end": e, "speaker": l.get("speaker"), "text": l.get("text")})
+            line = {"start": s, "end": e, "speaker": l.get("speaker"), "text": l.get("text")}
+            if parts:
+                line["parts"] = parts
+            lines.append(line)
         return {"aligned": bool(stored.get("aligned")), "lines": lines, "document": (stored.get("document") or {}).get("path"),
                 "shift": by_hand}
 

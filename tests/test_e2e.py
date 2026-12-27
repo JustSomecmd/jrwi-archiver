@@ -1049,7 +1049,7 @@ def test_api_for_the_apps(app, client):
     """Contract v0.17: tags, the feed, Continue watching, Stop, the archive's stats, and the ping saying it has them."""
     from jrwi import CONTRACT, FEATURES
     ping = TestClient(app).get("/api/ping").json()   # needs no token
-    assert ping["contract"] == CONTRACT == "0.41" and set(ping["features"]) == set(FEATURES)
+    assert ping["contract"] == CONTRACT == "0.42" and set(ping["features"]) == set(FEATURES)
     assert {"post_progress", "tags", "continue", "stop", "feed", "stats"} <= set(ping["features"])
 
     # Tags: listed with counts, picked by name whatever the capitals, and found by q
@@ -1711,6 +1711,19 @@ def test_transcripts_are_read_timed_and_served(app, client, monkeypatch, tmp_pat
         offset = client.get("/api/items/300").json()["sync"]["offset"]
         video = client.get("/api/transcript/300").json()
         assert abs(video["lines"][3]["start"] - max(0.0, 8.0 - offset)) < 0.01
+        # A long turn's parts (v0.42) come in the same timeline, the first from the line's start, the last to its end
+        tx = scheduler.transcripts
+        stored = tx._load(tx.lines_file(300))
+        saved = json.loads(json.dumps(stored))
+        stored["lines"][3]["parts"] = [{"start": stored["lines"][3]["start"], "end": 9.5, "from": 0},
+                                       {"start": 10.0, "end": stored["lines"][3]["end"], "from": 5}]
+        tx._write(tx.lines_file(300), stored)
+        parts = client.get("/api/transcript/300").json()["lines"][3]["parts"]
+        assert abs(parts[1]["start"] - max(0.0, 10.0 - offset)) < 0.01 and parts[1]["from"] == 5
+        assert parts[0]["start"] == video["lines"][3]["start"] and parts[-1]["end"] == video["lines"][3]["end"]
+        assert "parts" not in client.get("/api/transcript/300").json()["lines"][0]
+        assert "transcript_parts" in client.get("/api/ping").json()["features"]
+        tx._write(tx.lines_file(300), saved)
         # Without a transcript: 404
         other = next(r["id"] for r in db.q("SELECT id FROM posts WHERE id NOT IN (298, 300) LIMIT 1"))
         assert client.get(f"/api/transcript/{other}").status_code == 404

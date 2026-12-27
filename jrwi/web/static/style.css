@@ -605,6 +605,11 @@ button.action:disabled:hover { background: var(--card); border-color: var(--line
 .transcript .tl.note { color: var(--muted); font-style: italic; }
 .transcript .tl.untimed { opacity: .65; }
 .transcript .tl.now { background: rgba(244, 228, 52, .14); box-shadow: inset 3px 0 0 var(--accent); }
+/* A long turn's parts (contract v0.42): the one being said stands out within its lit turn */
+.transcript .tl .tp { border-radius: 3px; transition: color .2s, background .2s; }
+.transcript .tl.now .tp { color: var(--muted); }
+.transcript .tl.now .tp.now { color: var(--text, #fff); background: rgba(244, 228, 52, .16); }
+.transcript .tl .tp:hover { text-decoration: underline dotted; }
 .transcript .tfollow { position: absolute; right: .8rem; bottom: .8rem; padding: .45rem .9rem; font-size: .85rem;
   border-radius: 999px; box-shadow: 0 6px 18px rgba(0, 0, 0, .45); }
 

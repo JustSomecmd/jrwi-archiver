@@ -213,3 +213,44 @@ def test_a_word_after_a_pause_starts_where_it_likely_begins():
     assert abs(out[1]["start"] - b) < 0.02, out[1]
     assert abs(out[2]["start"] - (c + 0.5)) < 0.02, out[2]
     assert abs(out[3]["start"] - (d - 2 * 0.2)) < 0.02, out[3]   # two words before it, at the episode's pace
+
+
+def test_a_long_turn_is_cut_at_its_sentences():
+    """Contract v0.42 (the Tubedroid chat's suggestion 16): parts of a long turn, at its sentences and paragraphs,
+    with short sentences joined to the next and abbreviations, initials, notes and numbers left alone."""
+    from jrwi.transcripts import cut, utf16
+    text = ("Okay. Yeah. No, no. Mr. Anderson walks in with J. Smith at 3.5 past. [laughs] He sits. "
+            "The room goes quiet (beat) and everyone looks over.\nThen the door opens again behind you all.")
+    starts = cut(text)
+    pieces = [text[a:b] for a, b in zip(starts, starts[1:] + [len(text)])]
+    assert pieces == ["Okay. Yeah. No, no. ", "Mr. Anderson walks in with J. Smith at 3.5 past. ",
+                      "[laughs] He sits. The room goes quiet (beat) and everyone looks over.\n",
+                      "Then the door opens again behind you all."]
+    assert cut("Okay. Yeah. No, no. Sure.") == []          # short turns aren't cut
+    # A long run without a full stop is cut near its middle at a comma, or else before an "and"
+    run = " ".join(f"w{k}," if k == 30 else f"w{k}" for k in range(60)) + "."
+    assert [len(tokens(p)) for p in (run[:cut(run)[1]], run[cut(run)[1]:])] == [31, 29]
+    run = " ".join("and" if k == 25 else f"w{k}" for k in range(50)) + "."
+    assert len(tokens(run[:cut(run)[1]])) == 25
+    # Indexes in UTF-16 units, as apps count: an emoji is two
+    assert utf16("a😀b", 2) == 3
+
+
+def test_a_long_turns_parts_get_times_from_the_words_heard():
+    lines = [{"speaker": "A", "text": "one two three four five. six seven eight nine ten. eleven twelve thirteen "
+                                      "fourteen fifteen."},
+             {"speaker": "B", "text": "Short one here."}]
+    names = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen".split()
+    words = [[10.0 + k + (5 if k >= 5 else 0) + (5 if k >= 10 else 0)] * 2 for k in range(len(names))]
+    words = [[s, s + 0.4, n] for (s, _), n in zip(words, names)]
+    words += [[50.0, 50.3, "short"], [50.3, 50.6, "one"], [50.6, 50.9, "here"]]
+    out = match(lines, words)["lines"]
+    parts = out[0]["parts"]
+    text = lines[0]["text"]
+    assert [p["from"] for p in parts] == [0, text.index("six"), text.index("eleven")]
+    assert [p["start"] for p in parts] == [10.0, 20.0, 30.0] and parts[-1]["end"] == out[0]["end"]
+    assert parts[0]["end"] <= parts[1]["start"] and "parts" not in out[1]
+    # A part none of whose words were heard joins the one before it
+    words = [w for w in words if w[2] not in ("six", "seven", "eight", "nine", "ten")]
+    parts = match(lines, words)["lines"][0]["parts"]
+    assert [p["from"] for p in parts] == [0, text.index("eleven")]
