@@ -302,7 +302,7 @@ class Scheduler:
         with self.feed_lock:
             self.feed_read = datetime.now(timezone.utc)
             try:
-                return podcast.poll(self.db, force=force)
+                return podcast.poll(self.db, force=force, archive=self.archiver.paths.archive)
             except Exception:
                 log.exception("reading the podcast feed failed")
                 return {"ok": False, "error": "reading the feed failed; see the log", "start_check": False}

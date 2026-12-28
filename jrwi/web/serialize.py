@@ -10,7 +10,7 @@ from bs4 import BeautifulSoup
 from bs4.element import PreformattedString
 
 from ..config import Paths
-from .. import handover, rolled as rolled_mod
+from .. import handover, podcast, rolled as rolled_mod
 from ..organize import audio_art_rel
 from ..db import Db
 from ..organize import TAB_NAMES, TABS, is_audio_post
@@ -147,8 +147,13 @@ class Serializer:
         return None
 
     def audio_image(self, post: dict, members: list[dict]) -> str | None:
+        """v0.37 and v0.43: the show's picture for audio players when the user set one, else the episode's picture
+        from the podcast feed (the audio post's, else another version's), else the audio post's own, else the
+        item's."""
         show = self.db.one("SELECT art, audio_art FROM shows WHERE id=?", (post.get("show_id"),)) if post.get("show_id") else None
-        rel = audio_art_rel(self.db, show) or post.get("thumbnail") or next((m["thumbnail"] for m in members if m["thumbnail"]), None)
+        rel = audio_art_rel(self.db, show) \
+            or podcast.episode_art(self.db, [post["id"]] + [m["id"] for m in members if m["id"] != post["id"]]) \
+            or post.get("thumbnail") or next((m["thumbnail"] for m in members if m["thumbnail"]), None)
         return files_url(rel)
 
     @staticmethod

@@ -267,22 +267,42 @@ FEED = {"n": 0}
 FEED_KEY = "feedkey123secret"
 
 
+def feed_png(w, h, shade):
+    """A small real PNG, for the episodes' pictures in the feed."""
+    import struct, zlib
+    raw = b"".join(b"\x00" + bytes([shade, 40, 90]) * w for _ in range(h))
+    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+# Each episode's picture, as the feed gives it (itunes:image): two episodes share one address, the bonus has the
+# same picture at another address, and the new one's is missing. The addresses carry the key, as the audio's do.
+FEED_ART = {"riptide.png": feed_png(64, 64, 200), "riptide-copy.png": feed_png(64, 64, 200)}
+FEED_ART_ASKED: list[str] = []
+
+
 def podcast_feed():
-    def item(guid, title, date, link=None, duration="00:00:20"):
+    def art(name):
+        return f'<itunes:image href="{B}/feedart/{FEED_KEY}/{name}"/>'
+
+    def item(guid, title, date, link=None, duration="00:00:20", image="riptide.png"):
         return (f"<item><title>{title}</title><guid isPermaLink=\"false\">{guid}</guid><pubDate>{date}</pubDate>"
                 + (f"<link>{B}{link}</link>" if link else "")
                 + f"<description><![CDATA[<p>About {title}.</p>]]></description>"
                 f'<enclosure url="https://cdn.example.com/feeds/{FEED_KEY}/{guid}.m4a" length="123456" type="audio/mp4"/>'
-                f"<itunes:duration>{duration}</itunes:duration><itunes:episodeType>full</itunes:episodeType></item>")
+                f"<itunes:duration>{duration}</itunes:duration><itunes:episodeType>full</itunes:episodeType>"
+                + (art(image) if image else "") + "</item>")
     items = [
         item("fw-post-288", "Blue Jay | Riptide #135 (AUDIO ONLY)", "Fri, 17 Oct 2026 18:04:00 +0000",
              "/supporters/audio/blue-jay-riptide-135-audio-only"),
         item("8d3f9a1e-55c2", "Through the Fire | Riptide #136 (AUDIO ONLY)", "Sat, 07 Nov 2026 17:30:00 GMT"),
-        item("b0nu5-tavern", "Bonus: Tavern Talk", "Mon, 01 Jun 2026 12:00:00 +0000", duration="1:02:03"),
+        item("b0nu5-tavern", "Bonus: Tavern Talk", "Mon, 01 Jun 2026 12:00:00 +0000", duration="1:02:03",
+             image="riptide-copy.png"),
     ]
     if FEED["n"] >= 1:
         when = datetime.now(timezone.utc).strftime("%a, %d %b %Y %H:%M:%S +0000")
-        items.insert(0, item("fresh-episode-1", "Something New | Riptide #137 (AUDIO ONLY)", when))
+        items.insert(0, item("fresh-episode-1", "Something New | Riptide #137 (AUDIO ONLY)", when, image="missing.png"))
     return ('<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" '
             'xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel><title>JRWI Supporters</title>'
             f'<link>{B}/supporters</link><itunes:author>JRWI</itunes:author>{"".join(items)}</channel></rss>')
@@ -364,6 +384,8 @@ class H(BaseHTTPRequestHandler):
         if p == "/_test/stage":
             STAGE["n"] = int(q.get("n", ["0"])[0])
             return self.send(200, "ok")
+        if p == "/_test/feedart":
+            return self.send(200, json.dumps(FEED_ART_ASKED), "application/json")
         if p == "/_test/feed":
             FEED["n"] = int(q.get("n", ["0"])[0])
             return self.send(200, "ok")
@@ -372,6 +394,10 @@ class H(BaseHTTPRequestHandler):
             if self.headers.get("If-None-Match") == etag:
                 return self.send(304, "")
             return self.send(200, podcast_feed(), "application/rss+xml; charset=utf-8", {"ETag": etag})
+        if p.startswith(f"/feedart/{FEED_KEY}/"):
+            name = p.rsplit("/", 1)[1]
+            FEED_ART_ASKED.append(name)
+            return self.send(200, FEED_ART[name], "image/png") if name in FEED_ART else self.send(404, "no")
         if p.startswith("/ta/"):
             return self.tubearchivist(p[3:])
         if STAGE["n"] >= 1 and p in GONE:

@@ -74,7 +74,14 @@ CREATE TABLE IF NOT EXISTS feed_items (
     guid TEXT PRIMARY KEY, title TEXT, link TEXT, published TEXT, has_time INTEGER DEFAULT 0, duration INTEGER,
     enclosure_type TEXT, enclosure_length INTEGER, enclosure_host TEXT, description TEXT, season INTEGER,
     episode INTEGER, feed_fields TEXT DEFAULT '[]', first_seen TEXT, baseline INTEGER DEFAULT 0, post_id INTEGER,
-    tries INTEGER DEFAULT 0, last_try TEXT, gone TEXT
+    tries INTEGER DEFAULT 0, last_try TEXT, gone TEXT, image_key TEXT, image TEXT
+);
+
+-- The episodes' pictures the podcast feed gives (0.26.0): one row per picture address, kept only as its hash, as the
+-- address can carry the feed's key; path is the saved file, shared by addresses that gave the same picture
+CREATE TABLE IF NOT EXISTS feed_art (
+    url_key TEXT PRIMARY KEY, path TEXT, width INTEGER, height INTEGER, bytes INTEGER, error TEXT, at TEXT,
+    tries INTEGER DEFAULT 0
 );
 
 -- Timed transcripts (contract v0.23): one per item, its lines in archive/transcripts/<item_id>.json.gz
@@ -163,6 +170,7 @@ class Db:
                   "progress": {"timeline": "TEXT", "device": "TEXT", "player": "TEXT"},
                   "youtube_videos": {"channel_id": "TEXT"},
                   "events": {"data": "TEXT"},
+                  "feed_items": {"image_key": "TEXT", "image": "TEXT"},
                   "comments": {"pinned": "INTEGER DEFAULT 0", "link": "TEXT", "author_badges": "TEXT DEFAULT '[]'", "author_color": "TEXT",
                                "author_id": "TEXT"}}
         for table, cols in wanted.items():

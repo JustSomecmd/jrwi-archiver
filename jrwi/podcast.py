@@ -5,17 +5,23 @@ It only lists audio posts, so it adds nothing to the archive's content. What it 
 - a quick sign that something new is up: reading it is one small request, without logging in, so it's read every
   few minutes and a new episode in it starts a check of the site, where the same post has most likely gone up too.
 
+- each episode's picture (itunes:image), far larger than the one the site gives an audio post: saved once per
+  picture, and shown for the episode in audio players (0.26.0, contract v0.43).
+
 The feed's address carries a private key, so it's kept in the settings like a password: never shown again, never
-logged, and errors name only the host. Nothing from it that could hold the key (the audio's address) is stored.
+logged, and errors name only the host. Nothing from it that could hold the key (the audio's address, a picture's
+address) is stored: a picture's address is kept only as a hash, to tell whether it's one already saved.
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 import threading
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
+from pathlib import Path
 from urllib.parse import urlparse
 
 import requests
@@ -37,6 +43,10 @@ NS = {"itunes": "http://www.itunes.com/dtds/podcast-1.0.dtd", "content": "http:/
       "podcast": "https://podcastindex.org/namespace/1.0", "media": "http://search.yahoo.com/mrss/",
       "atom": "http://www.w3.org/2005/Atom", "googleplay": "http://www.google.com/schemas/play-podcasts/1.0"}
 PREFIX = {v: k for k, v in NS.items()}
+ART_FOLDER = "podcast-art"          # under the archive: each picture once, named by what's in it
+ART_MAX_BYTES = 20 * 1024 * 1024
+ART_PER_READ = 60                   # pictures downloaded per read at most; the rest at the next reads
+ART_TRIES = 3
 _lock = threading.Lock()
 
 
@@ -105,6 +115,24 @@ def int_or_none(value: str) -> int | None:
     return int(value) if value.isdigit() else None
 
 
+def image_of(it) -> str | None:
+    """An episode's picture's address: itunes:image, else a media:thumbnail, else a media:content that's a picture."""
+    el = it.find("itunes:image", NS)
+    if el is not None and (el.get("href") or text_of(el)):
+        return (el.get("href") or text_of(el)).strip()
+    el = it.find("media:thumbnail", NS)
+    if el is not None and el.get("url"):
+        return el.get("url").strip()
+    for el in it.findall("media:content", NS):
+        if el.get("url") and (el.get("medium") == "image" or (el.get("type") or "").startswith("image/")):
+            return el.get("url").strip()
+    return None
+
+
+def url_key(url: str) -> str:
+    return hashlib.sha256(url.encode()).hexdigest()
+
+
 def parse(data: bytes) -> dict:
     """The channel and its items. Never keeps the audio's address, which can carry the feed's key."""
     try:
@@ -134,6 +162,7 @@ def parse(data: bytes) -> dict:
             "season": int_or_none(text_of(it.find("itunes:season", NS))),
             "episode": int_or_none(text_of(it.find("itunes:episode", NS))),
             "feed_fields": fields,
+            "_image": image_of(it),   # kept only while reading: the address can carry the key
         })
     return {"title": text_of(channel.find("title")), "items": items,
             "channel_fields": sorted({tag_name(c) for c in channel if c.tag != "item"})}
@@ -167,7 +196,7 @@ def state(db: Db) -> dict:
     return db.setting("feed_state") or {}
 
 
-def poll(db: Db, force: bool = False) -> dict:
+def poll(db: Db, force: bool = False, archive: Path | None = None) -> dict:
     """Read the feed, keep its items, match them to posts, and say whether a check should start: when an episode
     the archive hasn't found is new in the feed (not on the first read, and not an old episode turning up)."""
     url = (db.setting("podcast_feed") or "").strip()
@@ -177,7 +206,8 @@ def poll(db: Db, force: bool = False) -> dict:
         st = state(db)
         st["last_read"] = now()
         try:
-            code, data, meta = fetch(url, {} if force else st)
+            # Pictures still to save are only known from the feed itself, so it's read whole until they are
+            code, data, meta = fetch(url, {} if force or art_pending(db) else st)
             if code != 304:
                 feed = parse(data)
         except FeedError as e:
@@ -191,6 +221,8 @@ def poll(db: Db, force: bool = False) -> dict:
             st.update(etag=meta.get("etag"), last_modified=meta.get("last_modified"), title=feed["title"],
                       items=len(feed["items"]), channel_fields=feed["channel_fields"], last_changed=st["last_read"])
             new = store(db, feed["items"], st["last_read"])
+            if archive is not None:
+                st["art"] = save_art(db, archive, feed["items"])
         matched = match(db)
         due = due_items(db)
         stamp = now()
@@ -209,6 +241,9 @@ def store(db: Db, items: list[dict], seen_at: str) -> list[str]:
     have = {r["guid"] for r in db.q("SELECT guid FROM feed_items")}
     new = []
     for it in items:
+        image = it.get("_image")
+        it = {k: v for k, v in it.items() if not k.startswith("_")}
+        it["image_key"] = url_key(image) if image else None
         if it["guid"] in have:
             db.update("feed_items", "guid", it["guid"], {**it, "gone": None})
         else:
@@ -219,6 +254,103 @@ def store(db: Db, items: list[dict], seen_at: str) -> list[str]:
     for g in have - listed:
         db.x("UPDATE feed_items SET gone = COALESCE(gone, ?) WHERE guid = ?", (seen_at, g))
     return new
+
+
+# ---------------------------------------------------------------- episodes' pictures (0.26.0, contract v0.43)
+
+def art_pending(db: Db) -> bool:
+    """Whether an episode's picture is still to be saved, and can still be tried."""
+    return db.one("SELECT 1 FROM feed_items f LEFT JOIN feed_art a ON a.url_key = f.image_key "
+                  "WHERE f.image_key IS NOT NULL AND f.gone IS NULL AND a.path IS NULL "
+                  "AND COALESCE(a.tries, 0) < ? LIMIT 1", (ART_TRIES,)) is not None
+
+
+def picture_kind(head: bytes) -> str | None:
+    if head[:8] == b"\x89PNG\r\n\x1a\n":
+        return ".png"
+    if head[:3] == b"\xff\xd8\xff":
+        return ".jpg"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return ".webp"
+    if head[:6] in (b"GIF87a", b"GIF89a"):
+        return ".gif"
+    return None
+
+
+def download_art(url: str) -> bytes:
+    try:
+        with requests.get(url, headers={"User-Agent": USER_AGENT, "Accept": "image/*"}, timeout=(15, 60),
+                          stream=True) as r:
+            if r.status_code >= 400:
+                raise FeedError(f"{host_of(url)} answered HTTP {r.status_code}")
+            data = bytearray()
+            for chunk in r.iter_content(65536):
+                data += chunk
+                if len(data) > ART_MAX_BYTES:
+                    raise FeedError("the picture is larger than 20 MB")
+            return bytes(data)
+    except requests.RequestException as e:
+        raise FeedError(f"couldn't reach {host_of(url)} ({type(e).__name__})") from None
+
+
+def save_art(db: Db, archive: Path, items: list[dict]) -> dict:
+    """Save the episodes' pictures the feed gives, each once: an address saved before is not downloaded again, and
+    a picture that turns out the same as one saved under another address keeps the file saved (files are named by
+    what's in them). Each episode in the feed points at its picture's file (feed_items.image)."""
+    from .crawler import picture_size
+    folder = archive / ART_FOLDER
+    by_key: dict[str, str] = {}
+    for it in items:
+        if it.get("_image"):
+            by_key.setdefault(url_key(it["_image"]), it["_image"])
+    known = {r["url_key"]: r for r in db.q("SELECT * FROM feed_art")}
+    saved = failed = 0
+    for key, url in by_key.items():
+        row = known.get(key)
+        if row and (row["path"] and (archive / row["path"]).exists() or (row["tries"] or 0) >= ART_TRIES):
+            continue
+        if saved + failed >= ART_PER_READ:
+            break
+        try:
+            data = download_art(url)
+            ext = picture_kind(data[:16])
+            if not ext:
+                raise FeedError(f"what {host_of(url)} sent isn't a picture")
+        except FeedError as e:
+            failed += 1
+            db.upsert("feed_art", "url_key", {"url_key": key, "path": None, "error": str(e), "at": now(),
+                                              "tries": (row["tries"] if row else 0) + 1})
+            continue
+        f = folder / (hashlib.sha256(data).hexdigest()[:20] + ext)
+        if not f.exists():
+            folder.mkdir(parents=True, exist_ok=True)
+            tmp = f.with_suffix(f.suffix + ".part")
+            tmp.write_bytes(data)
+            tmp.replace(f)
+        w, h = picture_size(f)
+        db.upsert("feed_art", "url_key", {"url_key": key, "path": f.relative_to(archive).as_posix(), "width": w,
+                                          "height": h, "bytes": len(data), "error": None, "at": now(),
+                                          "tries": (row["tries"] if row else 0) + 1})
+        saved += 1
+    # Each episode points at its picture's file (several can share one)
+    db.x("UPDATE feed_items SET image = (SELECT path FROM feed_art WHERE feed_art.url_key = feed_items.image_key)")
+    if saved or failed:
+        log.info("podcast feed: %d episode pictures saved, %d couldn't be", saved, failed)
+    return {"saved": saved, "failed": failed}
+
+
+def episode_art(db: Db, post_ids: list[int]) -> str | None:
+    """The picture the podcast feed gives one of these posts (an episode's audio post first), or None."""
+    if not post_ids:
+        return None
+    marks = ",".join("?" * len(post_ids))
+    rows = db.q(f"SELECT post_id, image FROM feed_items WHERE post_id IN ({marks}) AND image IS NOT NULL "
+                "ORDER BY gone IS NOT NULL, published DESC", post_ids)
+    for pid in post_ids:
+        r = next((r for r in rows if r["post_id"] == pid), None)
+        if r:
+            return r["image"]
+    return None
 
 
 def due_items(db: Db) -> list[dict]:
@@ -303,7 +435,11 @@ def summary(db: Db) -> dict:
     for r in listed:
         for f in r["feed_fields"] or []:
             fields[f] = fields.get(f, 0) + 1
+    art = [r for r in listed if r.get("image_key")]
     return {"state": state(db), "count": len(listed), "gone": len(rows) - len(listed),
+            "with_art": len(art), "art_saved": sum(1 for r in art if r.get("image")),
+            "art_files": len({r["image"] for r in art if r.get("image")}),
+            "art_failed": db.one("SELECT COUNT(*) AS n FROM feed_art WHERE path IS NULL")["n"],
             "matched": sum(1 for r in listed if r["post_id"]),
             "with_time": sum(1 for r in listed if r["has_time"]),
             "times_used": db.one("SELECT COUNT(*) AS n FROM posts WHERE published_at IS NOT NULL")["n"],

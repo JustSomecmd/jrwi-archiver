@@ -185,7 +185,10 @@
   {% if feed.count %}
   <p class="small">{{ feed.matched }} of {{ feed.count }} episodes are posts in the archive.
     {{ feed.with_time }} say the time of day they came out{% if feed.times_used %}, which {{ feed.times_used }} posts now show{% endif %}.
-    {% if feed.gone %}{{ feed.gone }} that were in it are gone from it.{% endif %}</p>
+    {% if feed.gone %}{{ feed.gone }} that were in it are gone from it.{% endif %}
+    {% if feed.with_art %}{{ feed.with_art }} have a picture of their own: {{ feed.art_saved }} saved, in {{ feed.art_files }}
+      {{ 'file' if feed.art_files == 1 else 'files' }}{% if feed.art_failed %}; {{ feed.art_failed }} couldn't be downloaded{% endif %}.
+      Audio players show it for the episode, unless the show has its own picture for them.{% endif %}</p>
   <details class="small"><summary>What each episode in it has</summary>
     <table>{% for name, n in feed.fields %}<tr><td><code>{{ name }}</code></td><td class="muted">{{ n }} of {{ feed.count }}</td></tr>{% endfor %}</table>
     {% if fs.channel_fields %}<p class="muted">The feed itself: {% for f in fs.channel_fields %}<code>{{ f }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}

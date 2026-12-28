@@ -1049,7 +1049,7 @@ def test_api_for_the_apps(app, client):
     """Contract v0.17: tags, the feed, Continue watching, Stop, the archive's stats, and the ping saying it has them."""
     from jrwi import CONTRACT, FEATURES
     ping = TestClient(app).get("/api/ping").json()   # needs no token
-    assert ping["contract"] == CONTRACT == "0.42" and set(ping["features"]) == set(FEATURES)
+    assert ping["contract"] == CONTRACT == "0.43" and set(ping["features"]) == set(FEATURES)
     assert {"post_progress", "tags", "continue", "stop", "feed", "stats"} <= set(ping["features"])
 
     # Tags: listed with counts, picked by name whatever the capitals, and found by q
@@ -1234,6 +1234,31 @@ def test_podcast_feed(app, client, monkeypatch):
     assert [u["title"] for u in p["unmatched"]] == ["Bonus: Tavern Talk"]
     assert any(f["name"] == "itunes:duration" and f["count"] >= 1 for f in p["fields"])
 
+    # Each episode's picture (0.26.0, v0.43): saved once per picture, never with its address, and shown for the
+    # episode's audio. 288 and 298 share an address; the bonus gives the same picture at another, so one file.
+    asked = rq.get(f"http://127.0.0.1:{PORT}/_test/feedart", timeout=5).json()
+    assert sorted(asked) == ["riptide-copy.png", "riptide.png"]
+    art = {r["guid"]: r["image"] for r in db.q("SELECT guid, image FROM feed_items")}
+    assert len(set(art.values())) == 1 and art["fw-post-288"].startswith("podcast-art/")
+    assert db.one("SELECT COUNT(*) AS n FROM feed_art")["n"] == 2
+    files_saved = list((scheduler.archiver.paths.archive / "podcast-art").iterdir())
+    assert [f.name for f in files_saved] == [art["fw-post-288"].split("/")[1]]
+    for t in ("feed_art", "feed_items"):
+        assert "feedart" not in json.dumps(db.q(f"SELECT * FROM {t}")) and key not in json.dumps(db.q(f"SELECT * FROM {t}"))
+    assert p["art"] == {"given": 3, "saved": 3, "files": 1, "failed": 0}
+    assert "3 have a picture of their own: 3 saved, in 1 file." in re.sub(r"\s+", " ", web.get("/admin").text)
+    pic = f"/files/{art['fw-post-288']}"
+    assert client.get("/api/posts/288").json()["audio"]["image"] == pic
+    assert client.get("/api/items/300").json()["audio"]["image"] == pic          # from its audio version, 298
+    assert client.get(pic).content[:8] == b"\x89PNG\r\n\x1a\n"
+    assert pic in web.get("/items/298").text
+    assert pic in client.get("/api/feed.xml").text
+    # The show's own picture for audio players still comes first
+    show = db.post(298)["show_id"]
+    db.x("UPDATE shows SET audio_art = 'logo' WHERE id = ?", (show,))
+    assert client.get("/api/items/300").json()["audio"]["image"] != pic
+    db.x("UPDATE shows SET audio_art = NULL WHERE id = ?", (show,))
+
     # Nothing new: the feed answers 304 and nothing starts
     again = scheduler.read_feed()
     assert again["ok"] and not again["changed"] and not again["start_check"]
@@ -1256,6 +1281,11 @@ def test_podcast_feed(app, client, monkeypatch):
         assert db.one("SELECT tries FROM feed_items WHERE guid = 'fresh-episode-1'")["tries"] == 3
         db.x("UPDATE feed_items SET last_try = '2000-01-01T00:00:00+00:00' WHERE guid = 'fresh-episode-1'")
         assert not scheduler.read_feed(force=True)["start_check"]   # three tries are enough
+        # The new episode's picture is missing: tried at each read until 3 tries, the others never again
+        asked = rq.get(f"http://127.0.0.1:{PORT}/_test/feedart", timeout=5).json()
+        assert sorted(asked) == ["missing.png"] * 3 + ["riptide-copy.png", "riptide.png"]
+        assert client.get("/api/podcast").json()["art"]["failed"] == 1
+        assert not podcast.art_pending(db)
         assert "Last started a check" in web.get("/admin").text
         trigger = client.get("/api/podcast").json()["last_trigger"]
         assert trigger["at"] and trigger["titles"] == ["Something New | Riptide #137 (AUDIO ONLY)"]
@@ -2313,10 +2343,16 @@ def test_show_picture_for_audio_players(app, client):
     audio_post = db.post(item["audio"]["post_id"])
     show = item["show"]
     own = item["audio"]["image"]
-    assert own == (files_url(audio_post["thumbnail"]) if audio_post["thumbnail"] else item["thumbnail"])
+    # Its own: the podcast feed's picture for it when the feed gave one (0.26.0), else the audio post's own
+    from jrwi import podcast
+    feed_pic = podcast.episode_art(db, [audio_post["id"]])
+    assert own == (files_url(feed_pic) if feed_pic else
+                   files_url(audio_post["thumbnail"]) if audio_post["thumbnail"] else item["thumbnail"])
     assert client.get(f"/api/shows/{show}").json()["audio_image"] is None
     feed = client.get("/api/feed.xml").text
-    assert feed.count("<itunes:image") == 1                                   # only the feed's own picture
+    # the feed's own picture, and each episode's picture from the site's podcast feed (0.26.0)
+    assert feed.count("<itunes:image") == 1 + db.one("SELECT COUNT(DISTINCT post_id) AS n FROM feed_items "
+                                                     "WHERE image IS NOT NULL AND post_id IS NOT NULL")["n"]
 
     page = web.get(f"/admin/shows/{show}?target=audio").text
     assert "Picture for audio players" in page and f'action="/admin/shows/{show}/audio-art/upload"' in page

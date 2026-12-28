@@ -80,6 +80,7 @@ The site gives each member a private podcast feed for podcast apps. Enter its ad
 
 - when a new episode shows up in it, a check of the site starts right away instead of at the next scheduled check (and again every 30 minutes, three times at most, if the site doesn't have the post yet);
 - it gives the time of day each episode came out, which the site doesn't show; posts show it next to their date.
+- since 0.26.0, each episode's own picture (`itunes:image`), much larger than the one the site gives an audio post: it's saved once per picture (episodes that share a picture share one file) and shown for the episode in the web app's audio player, the archive's podcast feed and the apps' audio players, unless the show has its own picture for audio players.
 
 The address holds a key that's yours, so it's never shown again once saved, and it isn't logged. The Admin page shows what the feed holds and which of its episodes the archive doesn't have.
 

@@ -417,6 +417,9 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
         minutes = int(settings.get("feed_minutes") or 0)
         return {"set_up": True, "last_read": st.get("last_read"), "ok": st.get("ok"), "error": st.get("error"),
                 "title": st.get("title"), "count": f["count"], "matched": f["matched"], "with_time": f["with_time"],
+                # v0.43: the episodes' pictures: how many it gives, are saved, in how many files, and couldn't be
+                "art": {"given": f["with_art"], "saved": f["art_saved"], "files": f["art_files"],
+                        "failed": f["art_failed"]},
                 "times_used": f["times_used"], "gone": f["gone"], "every_minutes": minutes if minutes > 0 else None,
                 "last_trigger": st.get("last_trigger"),
                 "latest": [{"title": r["title"], "published": r["published"], "post_id": r["post_id"],
@@ -1067,7 +1070,8 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
             # The show's picture for audio players, when the user set one (0.19.0); else the feed's own picture
             if r["show_id"] not in show_art:
                 show_art[r["show_id"]] = audio_art_rel(db, db.one("SELECT art, audio_art FROM shows WHERE id=?", (r["show_id"],)))
-            art = show_art[r["show_id"]]
+            # else the episode's own picture from the site's podcast feed (0.26.0)
+            art = show_art[r["show_id"]] or podcast.episode_art(db, [r["id"]])
             item_image = f"<itunes:image href=\"{escape(base + files_url(art) + '?token=' + token)}\"/>" if art else ""
             date = r["published"] or r["first_seen"]
             try:
