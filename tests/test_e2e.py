@@ -1259,6 +1259,9 @@ def test_podcast_feed(app, client, monkeypatch):
     assert client.get("/api/items/300").json()["audio"]["image"] != pic
     db.x("UPDATE shows SET audio_art = NULL WHERE id = ?", (show,))
 
+    # An archive from before 0.26.0 reads the whole feed once, though it hasn't changed, for the pictures
+    st = db.setting("feed_state"); st.pop("art_read"); db.set_setting("feed_state", st)
+    assert scheduler.read_feed()["changed"] and db.setting("feed_state")["art_read"]
     # Nothing new: the feed answers 304 and nothing starts
     again = scheduler.read_feed()
     assert again["ok"] and not again["changed"] and not again["start_check"]

@@ -207,7 +207,9 @@ def poll(db: Db, force: bool = False, archive: Path | None = None) -> dict:
         st["last_read"] = now()
         try:
             # Pictures still to save are only known from the feed itself, so it's read whole until they are
-            code, data, meta = fetch(url, {} if force or art_pending(db) else st)
+            # (and once after the update that brought them, as an unchanged feed answers with nothing)
+            whole = force or art_pending(db) or (archive is not None and not st.get("art_read"))
+            code, data, meta = fetch(url, {} if whole else st)
             if code != 304:
                 feed = parse(data)
         except FeedError as e:
@@ -223,6 +225,7 @@ def poll(db: Db, force: bool = False, archive: Path | None = None) -> dict:
             new = store(db, feed["items"], st["last_read"])
             if archive is not None:
                 st["art"] = save_art(db, archive, feed["items"])
+                st["art_read"] = True
         matched = match(db)
         due = due_items(db)
         stamp = now()
