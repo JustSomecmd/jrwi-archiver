@@ -254,3 +254,23 @@ def test_a_long_turns_parts_get_times_from_the_words_heard():
     words = [w for w in words if w[2] not in ("six", "seven", "eight", "nine", "ten")]
     parts = match(lines, words)["lines"][0]["parts"]
     assert [p["from"] for p in parts] == [0, text.index("eleven")]
+
+
+def test_times_left_before_the_names_are_not_part_of_them():
+    """0.26.1: some transcripts kept the transcribing tool's times before each name ("[00:01:09.300] - Bizly"),
+    and a time alone heads a line nobody says ("(Laughter)")."""
+    from jrwi.transcripts import read_paragraphs
+    para = lambda text, bold: {"text": text, "bold": bold, "lines": [text]}
+    lines = read_paragraphs([para("[00:00:00.000] - Bizly", True), para("On our last episode of Wonderlust.", False),
+                             para("[00:00:42.450]", True), para("(Laughter)", False),
+                             para("[00:01:38.930] - Professor Cross", True), para("Does he look familiar?", False),
+                             para("[01:00:05.720] - Bizly", True), para("I found Runt!", False),
+                             para("Zach", True), para("A name with no time.", False)])
+    assert [(l["speaker"], l["text"]) for l in lines] == [
+        ("Bizly", "On our last episode of Wonderlust."), (None, "(Laughter)"),
+        ("Professor Cross", "Does he look familiar?"), ("Bizly", "I found Runt!"), ("Zach", "A name with no time.")]
+    # The same in plain text, and in the "Name: what they said" layout
+    lines = read_paragraphs([para("00:01:09 - Milo", False), para("Hi there.", False)])
+    assert [(l["speaker"], l["text"]) for l in lines] == [("Milo", "Hi there.")]
+    lines = read_paragraphs([para(f"[00:0{k}:00] Milo: Line {k}.", False) for k in range(5)])
+    assert {l["speaker"] for l in lines} == {"Milo"} and lines[0]["text"] == "Line 0."

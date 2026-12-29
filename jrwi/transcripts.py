@@ -52,6 +52,12 @@ UNSPOKEN = re.compile(r"\[[^\]]*\]|\([^()]{1,60}\)")
 # "Name: what they said", as the early transcripts have it, sometimes with a space before the colon ("Grizzly : ...")
 COLON_NAME = re.compile(r"^([A-Z][\w .'’()&-]{0,40}?)\s*:\s+(\S.*)$")
 LINE_NAME = re.compile(r"^([A-Z][\w .'’()&-]{0,40}?)\s*:(?:\s|$)")
+# A time written before (or after) a speaker's name by a transcribing tool, as some transcripts kept:
+# "[00:01:09.300] - Bizly", "00:01:09 Bizly:", "Bizly (01:09)". Alone, it heads a line with no speaker.
+_TIME = r"[\[(]?\d{1,2}:\d{2}(?::\d{2})?(?:[.,]\d{1,3})?[\])]?"
+TIMESTAMP = re.compile(rf"^\s*{_TIME}\s*(?:[-–—|:]\s*)?")
+TRAILING_TIMESTAMP = re.compile(rf"\s*(?:[-–—|]\s*)?{_TIME}\s*$")
+TIMESTAMP_NAME = re.compile(rf"^\s*{_TIME}\s*(?:[-–—|:]\s*)?([^\W\d][\w .'’()&-]{{0,40}}?)?\s*:?\s*$")
 SPLIT = re.compile(r"[\s\-‐-―/]+")
 
 CHUNK = 600.0        # seconds of sound heard at a time
@@ -78,7 +84,8 @@ MODELS = ("base.en", "small.en", "medium.en")
 # the new lines, without hearing anything again. 2 (0.14.5): the early "Name: what they said" transcripts.
 # 3 (0.14.11): words after a pause start where they likely begin, and each episode's own pace (see settle).
 # 4 (0.25.0): long turns are cut into parts, each with its own times (cut and part_times, contract v0.42).
-VERSION = 4
+# 5 (0.26.1): a time the transcriber left before a name ("[00:01:09.300] - Bizly") isn't part of it (TIMESTAMP).
+VERSION = 5
 # Claims on jobs (contract v0.28): how long a computer that's about to hear an episode keeps it, unless it renews
 CLAIM_MINUTES = 30
 CLAIM_MAX_MINUTES = 240
@@ -173,7 +180,28 @@ def read_pdf(path: Path) -> list[dict]:
     return read_paragraphs(paras)
 
 
+def _untime(paras: list[dict]) -> list[dict]:
+    """Take out the times some transcribers left before each name. A paragraph that's a time with a name, or a time
+    alone, is a name line however it's set (a time alone names no one: "(Laughter)" under it is nobody's line);
+    a time at the start of a plain line ("00:01:09 Bizly: Hi") goes, leaving "Bizly: Hi"."""
+    out = []
+    for p in paras:
+        m = TIMESTAMP_NAME.match(p["text"])
+        if m:
+            out.append({**p, "bold": True, "text": (m.group(1) or "").strip(), "timed_name": True})
+            continue
+        if p["bold"]:
+            name = TRAILING_TIMESTAMP.sub("", TIMESTAMP.sub("", p["text"]))
+            out.append({**p, "text": name} if name.strip() else {**p, "text": "", "timed_name": True})
+            continue
+        lines = [TIMESTAMP.sub("", t) if TIMESTAMP.match(t) and COLON_NAME.match(TIMESTAMP.sub("", t)) else t
+                 for t in p.get("lines") or [p["text"]]]
+        out.append({**p, "lines": lines, "text": " ".join(lines)})
+    return out
+
+
 def read_paragraphs(paras: list[dict]) -> list[dict]:
+    paras = _untime(paras)
     bold = sum(1 for p in paras if p["bold"])
     colon = sum(1 for p in paras if not p["bold"] and COLON_NAME.match(p["text"].strip()))
     return _by_bold_names(paras) if bold > colon else _by_colon_names(paras)
@@ -184,7 +212,7 @@ def _by_bold_names(paras: list[dict]) -> list[dict]:
     for p in paras:
         text = p["text"].strip()
         if p["bold"]:
-            speaker, turn = text.rstrip(":").strip(), None
+            speaker, turn = (text.rstrip(":").strip() or None), None
         elif NOTE_ONLY.match(text) or (turn is not None and LEADING_NOTE.match(text)):
             out.append({"speaker": None, "text": text})
             turn = None
