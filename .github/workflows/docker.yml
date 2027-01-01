@@ -94,6 +94,12 @@ jobs:
       # On the build's page; fails when a critical or high finding has a fix
       - run: python3 .github/scan_summary.py grype.json
 
+      # Searching transcripts and comments needs SQLite's full-text index in the image's Python (0.27.0)
+      - name: The image's SQLite has FTS5
+        if: ${{ !cancelled() }}
+        run: |
+          docker run --rm --entrypoint python "${{ steps.image.outputs.ref }}" -c "import sqlite3; c = sqlite3.connect(':memory:'); c.execute('CREATE VIRTUAL TABLE t USING fts5(x)'); print('FTS5 works, SQLite', sqlite3.sqlite_version)"
+
       # The admin page's notice for a new version reads the registry the same way (jrwi/updates.py)
       - name: The update notice sees this version
         if: ${{ !cancelled() && github.ref_name == 'main' }}

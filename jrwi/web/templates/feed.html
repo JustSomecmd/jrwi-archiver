@@ -78,6 +78,8 @@
     {% if q or tag %}<p class="muted small">{{ total }} post{{ '' if total == 1 else 's' }}
       {%- if tag %} tagged <b>{{ tag }}</b>{% endif %}
       {%- if q %}{{ ' and' if tag }} with "{{ q }}" in the title, text or tags{% endif %}.
+      {% if q %}<a class="linkish" href="/search?in=transcripts&q={{ q | urlencode }}">Search transcripts</a> ·
+      <a class="linkish" href="/search?in=comments&q={{ q | urlencode }}">comments</a> ·{% endif %}
       <a class="linkish" href="/?order={{ order }}{{ '&locked=on' if locked else '' }}">Clear</a></p>{% endif %}
     {% for p in posts %}{{ post_card(p) }}{% else %}<p class="empty">Nothing found.</p>{% endfor %}
     {{ pager(page, pages, '/?' ~ keep ~ ('&locked=on' if locked else '') ~ '&order=' ~ order ~ '&') }}

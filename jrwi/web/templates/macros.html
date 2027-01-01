@@ -178,7 +178,7 @@
 {# A comment and its replies, laid out like the site's: name in the tier's colour, badges, how long ago, the text
    (long ones shortened with "Read more"), likes, and replies behind "Load replies" #}
 {% macro comment_tree(c, fold=False) %}
-<div class="comment">
+<div class="comment" id="c-{{ c.id | replace(":", "-") }}">
   {% if c.author.avatar %}<div class="av" style="background-image:url('{{ c.author.avatar }}')"></div>
   {% else %}<div class="av initial">{{ (c.author.name or '?')[:1] | upper }}</div>{% endif %}
   <div class="cmain">

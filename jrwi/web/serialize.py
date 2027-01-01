@@ -326,9 +326,17 @@ class Serializer:
         return {"id": r.get("author_id"), "name": r["author_name"] or "", "avatar": local(r["author_avatar"]),
                 "badges": badges, "color": r.get("author_color")}
 
-    def comments(self, primary: dict, page: int = 1, page_size: int = 50, only_post: int | None = None) -> dict:
+    def comment_one(self, r: dict) -> dict:
+        """One comment, without its replies (contract v0.44, for search)."""
+        return {"id": r["id"], "post_id": r["post_id"], "author": self.author(r), "date": iso(r["date"]),
+                "date_text": r["date_text"], "body_html": clean_html(r["body_html"]), "body_text": r["body_text"] or "",
+                "like_count": r["like_count"], "pinned": bool(r.get("pinned")), "link": r.get("link")}
+
+    def comments(self, primary: dict, page: int = 1, page_size: int = 50, only_post: int | None = None,
+                 around: str | None = None) -> dict:
         """Threaded comments. For an item: from every version, the main post's first. With only_post: just the
-        comments on that one post."""
+        comments on that one post. With around (v0.44): the page that has that comment's thread, whatever page
+        was asked for."""
         ids = [only_post] if only_post else [m["id"] for m in self.members(primary)]
         rows = self.db.q("SELECT id, post_id, parent_id, author_id, author_name, author_avatar, author_badges, "
                          "author_color, date, date_text, body_html, body_text, like_count, pinned, link "
@@ -348,6 +356,15 @@ class Serializer:
         known_ids = {r["id"] for r in rows}
         top = [r for r in rows if r["parent_id"] is None or r["parent_id"] not in known_ids]
         top.sort(key=lambda r: not r.get("pinned"))  # pinned comments first, like the site
+        if around:
+            by_id = {r["id"]: r for r in rows}
+            thread, seen = around, set()
+            while thread in by_id and by_id[thread]["parent_id"] in by_id and thread not in seen:
+                seen.add(thread)
+                thread = by_id[thread]["parent_id"]
+            at = next((k for k, r in enumerate(top) if r["id"] == thread), None)
+            if at is not None:
+                page = at // page_size + 1
         start = (page - 1) * page_size
         return {"items": [build(r) for r in top[start:start + page_size]], "page": page, "page_size": page_size,
                 "total": len(top)}

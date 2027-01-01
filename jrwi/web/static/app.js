@@ -40,13 +40,21 @@ const seek = (media, at) => {
   else media.addEventListener("loadedmetadata", () => { media.currentTime = at; }, { once: true });
 };
 function resume(media) {
+  if (media.dataset.noResume) return;
   saving.then(() => fetch(`/api/progress/${media.dataset.progress}`))
     .then((r) => (r && r.ok ? r.json() : null))
     .then((p) => { if (p && !p.finished && media.paused) seek(media, p.position); })
     .catch(() => {});
 }
+// ?t=<seconds> in the address (from a search hit, 0.27.0) starts the player a few seconds before that moment
+const askedAt = parseFloat(new URLSearchParams(location.search).get("t"));
 document.querySelectorAll("audio[data-progress], video[data-progress]").forEach((media) => {
-  seek(media, parseFloat(media.dataset.start || "0"));
+  if (askedAt >= 0) {
+    const at = Math.max(0, askedAt - 3);
+    if (media.readyState >= 1) media.currentTime = at;
+    else media.addEventListener("loadedmetadata", () => { media.currentTime = at; }, { once: true });
+    media.dataset.noResume = "1";
+  } else seek(media, parseFloat(media.dataset.start || "0"));
   let last = 0;
   media.addEventListener("timeupdate", () => {
     if (Math.abs(media.currentTime - last) > 15) { last = media.currentTime; save(media, false); }
@@ -618,6 +626,9 @@ if (tBox && tToggle) {
     tToggle.setAttribute("aria-expanded", String(!tBox.hidden));
     if (!tBox.hidden) load();
   });
+  // Opened from a search hit (0.27.0): the transcript shows, following the player
+  if (location.hash === "#transcript") tToggle.click();
+  if (askedAt >= 0 && ytFrame) setTimeout(() => yt.seek(Math.max(0, askedAt - 3)), 1500);
   // Switching between the video and the audio: their lines are timed in their own timelines
   document.querySelectorAll("[data-switch] button").forEach((b) => b.addEventListener("click", () => {
     if (!tBox.hidden) setTimeout(load, 0);

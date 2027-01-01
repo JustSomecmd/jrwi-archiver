@@ -25,7 +25,7 @@ from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
 from xml.sax.saxutils import escape
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response,
                                StreamingResponse)
 from fastapi.staticfiles import StaticFiles
@@ -38,7 +38,7 @@ from .. import CONTRACT, FEATURES, NAME, VERSION
 from ..config import SITE_BASE, Paths, new_token
 from ..crawler import Archiver
 from .. import files as files_mod
-from .. import debug, handover, live, podcast
+from .. import debug, handover, live, podcast, search
 from .. import transcripts as transcripts_mod
 from .. import updates as updates_mod
 from .. import rolled as rolled_mod
@@ -381,7 +381,9 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
     @app.get("/api/ping")
     def api_ping():
         # What this archiver has, so apps needn't ask for each part to find out (contract v0.17)
-        return {"name": NAME, "version": VERSION, "contract": CONTRACT, "features": FEATURES,
+        # search_text (v0.44) only where this SQLite has its full-text index
+        features = [f for f in FEATURES if f != "search_text" or search.available()]
+        return {"name": NAME, "version": VERSION, "contract": CONTRACT, "features": features,
                 "watched_left": progress.watched_left(), "pc_program": transcripts_mod.pc_program_version()}
 
     @app.get("/api/site", dependencies=[Depends(api_auth)])
@@ -582,8 +584,8 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
         return True
 
     @app.get("/api/items/{post_id}/comments", dependencies=[Depends(api_auth)])
-    def api_comments(post_id: int, page: int = 1, page_size: int = 50):
-        return ser.comments(get_primary(post_id), max(1, page), max(1, min(page_size, 200)))
+    def api_comments(post_id: int, page: int = 1, page_size: int = 50, around: str | None = None):
+        return ser.comments(get_primary(post_id), max(1, page), max(1, min(page_size, 200)), around=around)
 
     # Single posts, never merged with their other versions: the archive as the site has it
     def get_post(post_id: int) -> dict:
@@ -725,9 +727,9 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
         return list(groups.values())
 
     @app.get("/api/posts/{post_id}/comments", dependencies=[Depends(api_auth)])
-    def api_post_comments(post_id: int, page: int = 1, page_size: int = 50):
+    def api_post_comments(post_id: int, page: int = 1, page_size: int = 50, around: str | None = None):
         p = get_post(post_id)
-        return ser.comments(p, max(1, page), max(1, min(page_size, 200)), only_post=p["id"])
+        return ser.comments(p, max(1, page), max(1, min(page_size, 200)), only_post=p["id"], around=around)
 
     @app.get("/api/audio/{post_id}", dependencies=[Depends(api_auth)])
     def api_audio(post_id: int):
@@ -880,6 +882,12 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
     @app.get("/api/transcript/{post_id}", dependencies=[Depends(api_auth)])
     def api_transcript(post_id: int):
         """The item's transcript as lines, timed in this post's timeline when it's been timed (contract v0.23)."""
+        out = transcript_lines(post_id)
+        if out is None:
+            raise HTTPException(404, "no transcript")
+        return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+    def transcript_lines(post_id: int) -> dict | None:
         p = db.post(post_id)
         if not p:
             raise HTTPException(404, "no such post")
@@ -900,11 +908,120 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
                                                       video)
         out = transcripts.lines_for(primary["id"], timeline, sync["offset"] if sync else 0.0, plus)
         if out is None:
-            raise HTTPException(404, "no transcript")
-        return JSONResponse({"post_id": post_id, "aligned": out["aligned"], "timeline": label,
-                             "shift": out["shift"],
-                             "document": files_url(out["document"]) if out["document"] else None,
-                             "lines": out["lines"]}, headers={"Cache-Control": "no-store"})
+            return None
+        return {"post_id": post_id, "aligned": out["aligned"], "timeline": label, "shift": out["shift"],
+                "document": files_url(out["document"]) if out["document"] else None, "lines": out["lines"]}
+
+    # ------------------------------------------------------------------ search (contract v0.44)
+
+    @app.get("/api/search", dependencies=[Depends(api_auth)])
+    def api_search(q: str = "", in_: str = Query("transcripts", alias="in"), show: str | None = None,
+                   order: str = "best", page: int = 1, page_size: int = 20, include_locked: bool = False,
+                   item: int | None = None):
+        """What's said in the transcripts, grouped by episode, or what's written in the comments, each on its own
+        (the Tubedroid chat's suggestion 18). total has both counts, whichever is asked for."""
+        if not search.available():
+            raise HTTPException(503, "searching isn't available: this archiver's SQLite has no full-text index")
+        if in_ not in ("transcripts", "comments"):
+            raise HTTPException(400, "in is transcripts or comments")
+        if order not in ("best", "newest", "oldest"):
+            raise HTTPException(400, "order is best, newest or oldest")
+        return run_search(q, in_, show, order, max(1, page), max(1, min(page_size, 50)), include_locked, item)
+
+    def run_search(q, in_, show, order, page, page_size, include_locked=False, item=None) -> dict:
+        terms = search.parse(q)
+        out = {"q": q, "in": in_, "total": {"transcripts": 0, "comments": 0}, "near": False, "page": page,
+               "page_size": page_size, "items": []}
+        if not terms:
+            return out
+        sql, args = item_query(show=show, include_locked=include_locked)
+        items_ok = {r["id"]: r["published"] for r in db.q(f"SELECT id, published FROM ({sql})", args)}
+        sql, args = item_query(show=show, include_locked=include_locked, separate=True)
+        posts_ok = {r["id"] for r in db.q(f"SELECT id FROM ({sql})", args)}
+        if item is not None:
+            primary = get_primary(item)
+            items_ok = {k: v for k, v in items_ok.items() if k == primary["id"]}
+            posts_ok &= {m["id"] for m in ser.members(primary)}
+        # Transcripts: each episode with how many of its lines match, best first
+        lines, near_l = search.line_rows(db, terms)
+        episodes: dict[int, dict] = {}
+        for r in lines:
+            if r["item_id"] in items_ok:
+                e = episodes.setdefault(r["item_id"], {"rank": r["rank"], "rows": []})
+                e["rank"] = min(e["rank"], r["rank"])
+                e["rows"].append(r)
+        crows, near_c = search.comment_rows(db, terms)
+        crows = [r for r in crows if r["post_id"] in posts_ok]
+        out["total"] = {"transcripts": len(episodes), "comments": len(crows)}
+        start = (page - 1) * page_size
+        if in_ == "transcripts":
+            out["near"] = near_l
+            keys = list(episodes)
+            if order == "best":
+                keys.sort(key=lambda k: (episodes[k]["rank"], -len(episodes[k]["rows"])))
+            else:
+                keys.sort(key=lambda k: (items_ok.get(k) or "", k), reverse=order == "newest")
+            for k in keys[start:start + page_size]:
+                row = db.post(k)
+                if not row:
+                    continue
+                said = transcript_lines(k) or {"lines": []}
+                rows = sorted(episodes[k]["rows"], key=lambda r: r["rank"])
+                if item is None:
+                    rows = rows[:3]
+                hits = []
+                for r in sorted(rows, key=lambda r: r["line"]):
+                    if r["line"] >= len(said["lines"]):
+                        continue
+                    line = said["lines"][r["line"]]
+                    text = line.get("text") or ""
+                    spans, _ = search.find(text, terms)
+                    piece, marks, lo = search.snippet(text, spans)
+                    part, start_at = None, line.get("start")
+                    if line.get("parts") and spans:
+                        at = search._utf16(text, spans[0][0])
+                        part = max(n for n, pt in enumerate(line["parts"]) if pt["from"] <= at)
+                        start_at = line["parts"][part]["start"]
+                    hits.append({"line": r["line"], "part": part, "start": start_at, "speaker": line.get("speaker"),
+                                 "near": near_l, "text": piece, "marks": marks})
+                out["items"].append({"item": item_out(row), "count": len(episodes[k]["rows"]), "hits": hits})
+            return out
+        out["near"] = near_c
+        by_id = {}
+        if crows:
+            ids = [r["comment_id"] for r in crows]
+            for n in range(0, len(ids), 500):
+                chunk = ids[n:n + 500]
+                for c in db.q("SELECT id, date FROM comments WHERE id IN (%s)" % ",".join("?" * len(chunk)), chunk):
+                    by_id[c["id"]] = c["date"] or ""
+        if order == "best":
+            crows.sort(key=lambda r: r["rank"])
+        else:
+            crows.sort(key=lambda r: (by_id.get(r["comment_id"]) or "", r["comment_id"]), reverse=order == "newest")
+        posts_cache: dict[int, dict] = {}
+        for r in crows[start:start + page_size]:
+            c = db.one("SELECT * FROM comments WHERE id = ?", (r["comment_id"],))
+            if not c:
+                continue
+            if c["post_id"] not in posts_cache:
+                posts_cache[c["post_id"]] = post_out(db.post(c["post_id"]))
+            parent = db.one("SELECT * FROM comments WHERE id = ?", (c["parent_id"],)) if c["parent_id"] else None
+            thread, seen, at = c["id"], set(), c
+            while at and at["parent_id"] and thread not in seen:
+                seen.add(thread)
+                up = db.one("SELECT id, parent_id FROM comments WHERE id = ?", (at["parent_id"],))
+                if not up:
+                    break
+                thread, at = up["id"], up
+            text = c["body_text"] or ""
+            spans, _ = search.find(text, terms)
+            piece, marks, _lo = search.snippet(text, spans)
+            out["items"].append({
+                "comment": ser.comment_one(c), "post": posts_cache[c["post_id"]],
+                "reply_to": {"id": parent["id"], "author": ser.author(parent),
+                             "text": search.snippet(parent["body_text"] or "", [])[0][:120]} if parent else None,
+                "thread": thread, "near": near_c, "text": piece, "marks": marks})
+        return out
 
     @app.get("/api/progress", dependencies=[Depends(api_auth)])
     def api_progress_since(since: str, limit: int = 200):
@@ -1157,6 +1274,19 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
              tag: str | None = None):
         # Like the site's members page: the feed, with the shows as tiles above it
         return feed(request, q, page, locked, order, tag)
+
+    @app.get("/search", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
+    def search_page(request: Request, q: str = "", in_: str = Query("transcripts", alias="in"), page: int = 1):
+        """What's said in the transcripts and written in the comments (0.27.0), as the API gives it."""
+        q = (q or "").strip()
+        in_ = in_ if in_ in ("transcripts", "comments") else "transcripts"
+        res = run_search(q, in_, None, "best", max(1, page), 20) if q and search.available() else \
+            {"in": in_, "total": {"transcripts": 0, "comments": 0}, "near": False, "page": 1, "items": []}
+        for e in res["items"]:   # marks count UTF-16 units; the page slices Python's characters
+            for h in e.get("hits") or [e]:
+                h["marks"] = search.char_marks(h["text"], h["marks"])
+        total = res["total"][in_]
+        return render(request, "search.html", q=q, res=res, pages=math.ceil(total / 20) or 1, active="search")
 
     @app.get("/shows/{show_id}", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
     def show_page(request: Request, show_id: str, tab: str | None = None, season: int | None = None, page: int = 1,

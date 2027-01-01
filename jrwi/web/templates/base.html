@@ -26,6 +26,7 @@
       </details>
       {% endif %}
       <a href="/pages" {% if active == 'pages' %}class="on"{% endif %}>Pages</a>
+      <a href="/search" {% if active == 'search' %}class="on"{% endif %}>Search</a>
       <a href="/admin" {% if active == 'admin' %}class="on"{% endif %}>Admin</a>
       <a href="/admin/settings" {% if active == 'settings' %}class="on"{% endif %}>Settings</a>
     </nav>
@@ -41,6 +42,7 @@
           <div class="sub">{% for s in shows_nav %}<a href="/shows/{{ s.id }}">{{ s.name }}</a>{% endfor %}</div>{% endif %}
           <div class="label">Archive</div>
           <a href="/pages">Site pages</a>
+          <a href="/search">Search transcripts and comments</a>
           <a href="/admin">Admin</a>
           <a href="/admin/settings">Settings</a>
           <a href="/logout">Log out</a>

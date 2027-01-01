@@ -158,6 +158,8 @@ class Db:
             self.conn.execute("PRAGMA foreign_keys=ON")
             self.conn.executescript(SCHEMA)
             self._migrate()
+        from . import search
+        search.setup(self)   # the text index, when this SQLite has FTS5 (0.27.0)
 
     def _migrate(self) -> None:
         """Add columns that newer versions use to databases made by older ones."""

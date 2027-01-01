@@ -9,7 +9,7 @@ import shutil
 import threading
 from datetime import datetime, timedelta, timezone
 
-from . import memory, podcast, updates
+from . import memory, podcast, search, updates
 from .crawler import Archiver, Status
 from .transcripts import ModelProblem, Transcripts, Yielded
 from .site.parse import PARSER_VERSION
@@ -327,6 +327,11 @@ class Scheduler:
             self.db.drop_comment_raw()
         except Exception:
             log.exception("tidying the database failed")
+        try:
+            # Transcripts and comments not in the text index yet, such as all of them after 0.27.0's update
+            search.build(self.db, self.transcripts)
+        except Exception:
+            log.exception("filling the search index failed")
         self._reparse_after_update()
         last = self.db.one("SELECT started FROM runs WHERE started IS NOT NULL ORDER BY id DESC LIMIT 1")
         start = datetime.now(timezone.utc)

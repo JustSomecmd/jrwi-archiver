@@ -676,3 +676,17 @@ ol.steps { padding-left: 1.2rem; } ol.steps li { margin: .45rem 0; } ol.steps co
 .patterned .clamp::after, .patterned .fcomments .clamp::after { display: none; }
 .patterned .clamp {
   -webkit-mask-image: linear-gradient(#000 calc(100% - 4rem), transparent); mask-image: linear-gradient(#000 calc(100% - 4rem), transparent); }
+
+/* Search (0.27.0): transcripts' lines and comments that have the words, marked */
+.searchpage h1 { margin: .2rem 0 .8rem; }
+.searchtabs { display: flex; gap: .5rem; margin: .6rem 0 1rem; flex-wrap: wrap; }
+.hitcard { display: block; background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+  padding: .7rem .9rem; margin: 0 0 .8rem; color: var(--text); }
+a.hitcard:hover, .hitcard a:hover { text-decoration: none; }
+.hithead { display: flex; gap: .7rem; align-items: center; color: var(--text); margin-bottom: .4rem; }
+.hithead img { width: 96px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 6px; }
+.hitline { display: flex; gap: .7rem; padding: .35rem .2rem; border-top: 1px solid var(--line); color: var(--text); }
+.hitline:hover { background: rgba(255, 255, 255, .04); }
+.hitline .when { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 4.6rem; }
+.hitcomment { display: flex; flex-direction: column; gap: .25rem; }
+.searchpage mark { background: rgba(244, 228, 52, .28); color: inherit; border-radius: 3px; padding: 0 .1em; }

@@ -273,6 +273,23 @@ def test_post_with_attachment_and_comments(client):
     pinned = client.get("/api/items/300/comments").json()["items"][0]
     assert pinned["pinned"] and pinned["author"]["name"] == "Kim" and pinned["like_count"] == 327
 
+    # Searching comments (v0.44): a reply with what it answers and its thread, then opening the page at it
+    r = client.get("/api/search", params={"q": "same", "in": "comments"}).json()
+    assert r["in"] == "comments" and r["total"]["comments"] >= 1, r
+    reply = next(c for c in r["items"] if c["comment"]["body_text"] == "Same here.")
+    assert reply["reply_to"]["id"] == first["id"] and reply["reply_to"]["author"]["name"] == "Sam"
+    assert reply["thread"] == first["id"] and reply["post"]["id"] == reply["comment"]["post_id"]
+    assert [reply["text"][a:b] for a, b in reply["marks"]] == ["Same"]
+    assert "replies" not in reply["comment"]
+    page = client.get(f"/api/posts/{reply['post']['id']}/comments",
+                      params={"around": reply["comment"]["id"], "page_size": 1, "page": 5}).json()
+    assert page["items"][0]["id"] == first["id"] and page["page"] == next(
+        k + 1 for k, c in enumerate(client.get(f"/api/posts/{reply['post']['id']}/comments",
+                                               params={"page_size": 100}).json()["items"]) if c["id"] == first["id"])
+    r = client.get("/api/search", params={"q": "love rules", "in": "comments"}).json()
+    assert r["items"][0]["comment"]["id"] == first["id"] and r["items"][0]["reply_to"] is None
+    assert r["items"][0]["thread"] == first["id"]
+
 
 def test_comment_member_ids():
     """The member ID is in a comment's Report form. A reply inside a comment has its own, which mustn't be taken
@@ -1049,7 +1066,7 @@ def test_api_for_the_apps(app, client):
     """Contract v0.17: tags, the feed, Continue watching, Stop, the archive's stats, and the ping saying it has them."""
     from jrwi import CONTRACT, FEATURES
     ping = TestClient(app).get("/api/ping").json()   # needs no token
-    assert ping["contract"] == CONTRACT == "0.43" and set(ping["features"]) == set(FEATURES)
+    assert ping["contract"] == CONTRACT == "0.44" and set(ping["features"]) == set(FEATURES)
     assert {"post_progress", "tags", "continue", "stop", "feed", "stats"} <= set(ping["features"])
 
     # Tags: listed with counts, picked by name whatever the capitals, and found by q
@@ -1757,6 +1774,34 @@ def test_transcripts_are_read_timed_and_served(app, client, monkeypatch, tmp_pat
         assert "parts" not in client.get("/api/transcript/300").json()["lines"][0]
         assert "transcript_parts" in client.get("/api/ping").json()["features"]
         tx._write(tx.lines_file(300), saved)
+
+        # Searching what's said (v0.44): every word of a turn, any order, the last one unfinished
+        assert "search_text" in client.get("/api/ping").json()["features"]
+        r = client.get("/api/search", params={"q": "TOWN something wro"}).json()
+        assert r["in"] == "transcripts" and r["total"]["transcripts"] == 1 and not r["near"], r
+        ep = r["items"][0]
+        assert ep["item"]["id"] == 300 and ep["count"] == 1
+        hit = ep["hits"][0]
+        said = client.get("/api/transcript/300").json()["lines"]
+        assert hit["line"] == 0 and hit["speaker"] == "Zach" and hit["start"] == said[0]["start"]
+        assert [hit["text"][a:b] for a, b in hit["marks"]] == ["something", "wrong", "town"]
+        # Words in quotation marks in that order; the wrong order finds nothing, and the speaker isn't searched
+        assert client.get("/api/search", params={"q": '"wrong with this"'}).json()["total"]["transcripts"] == 1
+        assert client.get("/api/search", params={"q": '"this with wrong"'}).json()["total"]["transcripts"] == 0
+        assert client.get("/api/search", params={"q": "Zach "}).json()["total"]["transcripts"] == 0
+        # Nothing with every word: what has most of them, marked near
+        r = client.get("/api/search", params={"q": "notice lighthouse "}).json()
+        assert r["near"] and r["items"][0]["hits"][0]["line"] == 3 and r["items"][0]["hits"][0]["near"]
+        # What's typed is never read as a command
+        for odd in ('"', "NOT", "-town", "a*b(", "(("):
+            assert client.get("/api/search", params={"q": odd}).status_code == 200
+        # The web app's search page shows the line, marked, linked to that moment
+        web = TestClient(app)
+        web.post("/login", data={"password": "test-password"})
+        html = web.get("/search", params={"q": "wrong town"}).text
+        assert "<mark>wrong</mark>" in html and "<mark>town</mark>" in html and "/items/300?t=" in html
+        # Another show, or a locked one, leaves it out
+        assert client.get("/api/search", params={"q": "town", "show": "not-a-show"}).json()["total"]["transcripts"] == 0
         # Without a transcript: 404
         other = next(r["id"] for r in db.q("SELECT id FROM posts WHERE id NOT IN (298, 300) LIMIT 1"))
         assert client.get(f"/api/transcript/{other}").status_code == 404

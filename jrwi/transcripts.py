@@ -38,6 +38,7 @@ from typing import Callable
 from urllib.parse import unquote
 
 from . import VERSION as ARCHIVER
+from . import search
 
 log = logging.getLogger("jrwi.transcripts")
 
@@ -1081,6 +1082,7 @@ class Transcripts:
         self._write(self.lines_file(primary["id"]), {"version": VERSION, "document": doc, "aligned": False,
                                                      "timeline": None, "lines": [dict(l, start=None, end=None)
                                                                                  for l in lines]})
+        search.index_lines(self.db, primary["id"], lines)   # what the search finds (0.27.0)
         self.db.upsert("transcripts", "item_id", {
             "item_id": primary["id"], "document": doc["path"], "doc_size": doc["size"], "lines": len(lines),
             "aligned": 0, "timing": {}, "updated_at": _now()})
@@ -1518,6 +1520,7 @@ class Transcripts:
                 self.db.x("DELETE FROM transcripts WHERE item_id=?", (row["item_id"],))
                 self.lines_file(row["item_id"]).unlink(missing_ok=True)
                 self.heard_file(row["item_id"]).unlink(missing_ok=True)
+                search.drop_lines(self.db, row["item_id"])
 
     def run(self, ser, should_yield, one: int | None = None, read_on: bool = True, timing_on: bool = False) -> dict:
         """Read new and changed transcripts, then time them (newest first) when timing is on, or the one asked for.

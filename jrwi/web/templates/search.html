@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% from "macros.html" import icon, pager %}
+{% block title %}Search{% endblock %}
+{% block content %}
+<div class="searchpage">
+  <h1>Search</h1>
+  <form class="toolbar" method="get" action="/search">
+    <input type="hidden" name="in" value="{{ res.in }}">
+    <label class="search">{{ icon('search') }}<input type="search" name="q" value="{{ q }}" autofocus
+      placeholder="A line you remember, or words from a comment" aria-label="Search transcripts and comments"></label>
+    <noscript><button type="submit">Search</button></noscript>
+  </form>
+  {% if q %}
+  <div class="tabs searchtabs">
+    <a class="pill" href="/?q={{ q | urlencode }}">Posts</a>
+    <a class="pill {% if res.in == 'transcripts' %}on{% endif %}" href="/search?in=transcripts&q={{ q | urlencode }}">Transcripts ({{ res.total.transcripts }})</a>
+    <a class="pill {% if res.in == 'comments' %}on{% endif %}" href="/search?in=comments&q={{ q | urlencode }}">Comments ({{ res.total.comments }})</a>
+  </div>
+  {% if res.near and res['items'] %}<p class="muted small">Nothing has every word, so these have the most of them.</p>{% endif %}
+  {% macro marked(text, marks) -%}
+    {%- set ns = namespace(at=0) -%}
+    {%- for a, b in marks -%}{{ text[ns.at:a] }}<mark>{{ text[a:b] }}</mark>{%- set ns.at = b -%}{%- endfor -%}{{ text[ns.at:] }}
+  {%- endmacro %}
+  {% if res.in == 'transcripts' %}
+    {% for e in res['items'] %}
+    <div class="hitcard">
+      <a class="hithead" href="/items/{{ e.item.id }}">{% if e.item.thumbnail %}<img src="{{ e.item.thumbnail }}" alt="">{% endif %}
+        <span><b>{{ e.item.title }}</b><br><span class="muted small">{{ e.count }} line{{ '' if e.count == 1 else 's' }} found</span></span></a>
+      {% for h in e.hits %}
+      <a class="hitline" href="/items/{{ e.item.id }}{% if h.start is not none %}?t={{ h.start }}{% endif %}#transcript">
+        <span class="when">{% if h.start is not none %}{{ '%d:%02d:%02d' % ((h.start // 3600), (h.start % 3600 // 60), (h.start % 60)) }}{% else %}untimed{% endif %}</span>
+        <span>{% if h.speaker %}<b>{{ h.speaker }}</b> {% endif %}{{ marked(h.text, h.marks) }}</span></a>
+      {% endfor %}
+    </div>
+    {% else %}<p class="empty">Nothing said in a transcript has these words.</p>{% endfor %}
+  {% else %}
+    {% for c in res['items'] %}
+    <a class="hitcard hitcomment" href="/items/{{ c.post.id }}#c-{{ c.comment.id | replace(':', '-') }}">
+      <span class="muted small">{{ c.post.title }}{% if c.reply_to %} · replying to {{ c.reply_to.author.name }}{% endif %}</span>
+      <span><b style="{% if c.comment.author.color %}color:{{ c.comment.author.color }}{% endif %}">{{ c.comment.author.name }}</b>
+        <span class="muted small">{{ c.comment.date_text or '' }}</span></span>
+      <span>{{ marked(c.text, c.marks) }}</span></a>
+    {% else %}<p class="empty">No comment has these words.</p>{% endfor %}
+  {% endif %}
+  {{ pager(res.page, pages, '/search?in=' ~ res.in ~ '&q=' ~ (q | urlencode) ~ '&') }}
+  {% endif %}
+</div>
+{% endblock %}

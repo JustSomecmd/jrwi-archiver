@@ -17,7 +17,7 @@ from urllib.parse import urlencode, urljoin, urlparse
 
 import requests
 
-from . import handover, live, organize
+from . import handover, live, organize, search
 from .config import DRIVE_DOWNLOAD, DRIVE_FOLDER_VIEW, GDOCS_BASE, MUX_BASE, SITE_BASE, Paths
 from .db import Db, now
 from .site import parse as P
@@ -1048,6 +1048,7 @@ class Archiver:
                     self.db.upsert("comments", "id", {**row, "id": f"{post_id}:{c['id']}", "post_id": post_id,
                                                       "parent_id": f"{post_id}:{c['parent_id']}" if c["parent_id"] else None,
                                                       "pinned": c.get("pinned", False), "link": c.get("link")})
+            search.index_comments(self.db, post_id)   # what the search finds (0.27.0)
         self.db.update("posts", "id", post_id, {"comments_fetched": now()})
         return len(comments)
 

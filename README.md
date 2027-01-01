@@ -125,6 +125,10 @@ When an episode times badly, **Debug data** on its admin page downloads what the
 
 On a graphics card it hears in batches of 16 (`--batch`); on a processor, several ten-minute pieces at once (`--workers`, with `--threads` each), which the pieces allow as each is heard on its own. The episode's sound is downloaded to `jrwi_hear_cache` and deleted once sent (`--keep` keeps it).
 
+### Searching transcripts and comments
+
+Since 0.27.0 the **Search** page (in the menu, and linked from Home's search) finds what's said in the transcripts and written in the comments: every word typed, in any order, whatever the capitals and accents, or words in quotation marks in that order. A transcript's hits come by episode, each line with its time and speaker; clicking one opens the episode there, with its transcript showing. A comment opens its post. When nothing has every word, what has the most of them is shown. It uses SQLite's full-text index, filled as transcripts are read and comments saved, and once with everything after the update. The apps get the same through `GET /api/search` (see `docs/api.md`).
+
 ### Episodes with several YouTube videos
 
 Some episodes have two YouTube videos: an unlisted first upload a post still links, and the public re-upload a later post links. The episode plays the one TubeArchivist has; when it has both, the one closest in length to the episode's audio, then the newest. The episode's admin page lists them all and lets you pick, and the others stay playable, lined up with it. When TubeArchivist can't get any of an episode's videos, the archiver looks for its re-upload there by title. Since 0.24.0.
