@@ -947,8 +947,9 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
         episodes: dict[int, dict] = {}
         for r in lines:
             if r["item_id"] in items_ok:
-                e = episodes.setdefault(r["item_id"], {"rank": (r["tier"], r["rank"]), "rows": []})
+                e = episodes.setdefault(r["item_id"], {"rank": (r["tier"], r["rank"]), "rows": [], "exact": 0})
                 e["rank"] = min(e["rank"], (r["tier"], r["rank"]))
+                e["exact"] += r["tier"] == 0
                 e["rows"].append(r)
         crows, near_c = search.comment_rows(db, terms)
         crows = [r for r in crows if r["post_id"] in posts_ok]
@@ -958,7 +959,9 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
             out["near"] = near_l
             keys = list(episodes)
             if order == "best":
-                keys.sort(key=lambda k: (episodes[k]["rank"], -len(episodes[k]["rows"])))
+                # Episodes with the words as typed first, the most such lines first (0.27.2), then by bm25
+                keys.sort(key=lambda k: (episodes[k]["rank"][0], -episodes[k]["exact"], episodes[k]["rank"][1],
+                                         -len(episodes[k]["rows"])))
             else:
                 keys.sort(key=lambda k: (items_ok.get(k) or "", k), reverse=order == "newest")
             for k in keys[start:start + page_size]:
@@ -966,7 +969,9 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
                 if not row:
                     continue
                 said = transcript_lines(k) or {"lines": []}
-                rows = sorted(episodes[k]["rows"], key=lambda r: (r["tier"], r["rank"]))
+                # Lines with the words as typed are equals, in the order they're said (0.27.2); bm25 orders the rest
+                rows = sorted(episodes[k]["rows"], key=lambda r: (r["tier"], r["line"] if r["tier"] == 0 else 0,
+                                                                  r["rank"]))
                 if item is None:
                     rows = rows[:3]
                 hits = []
@@ -995,7 +1000,9 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
                 for c in db.q("SELECT id, date FROM comments WHERE id IN (%s)" % ",".join("?" * len(chunk)), chunk):
                     by_id[c["id"]] = c["date"] or ""
         if order == "best":
-            crows.sort(key=lambda r: (r["tier"], r["rank"]))
+            # Comments with the words as typed are equals, oldest first (0.27.2); bm25 orders the rest
+            crows.sort(key=lambda r: (r["tier"], (by_id.get(r["comment_id"]) or "") if r["tier"] == 0 else "",
+                                      r["rank"]))
         else:
             crows.sort(key=lambda r: (by_id.get(r["comment_id"]) or "", r["comment_id"]), reverse=order == "newest")
         posts_cache: dict[int, dict] = {}

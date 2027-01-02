@@ -1793,6 +1793,23 @@ def test_transcripts_are_read_timed_and_served(app, client, monkeypatch, tmp_pat
         # Nothing with every word: what has most of them, marked near
         r = client.get("/api/search", params={"q": "notice lighthouse "}).json()
         assert r["near"] and r["items"][0]["hits"][0]["line"] == 3 and r["items"][0]["hits"][0]["near"]
+        # Lines with the words as typed are equals (0.27.2): the first three said, not the three shortest
+        from jrwi import search as fts
+        stored = tx._load(tx.lines_file(300))
+        saved = json.loads(json.dumps(stored))
+        filler = " ".join(f"w{k}" for k in range(40))
+        texts = [f"{filler} pick it up", "pick it up", f"pick it up {filler}", "pick up it", "pick it up"]
+        for line, text in zip(stored["lines"], texts):
+            line["text"] = text
+            line.pop("parts", None)
+        tx._write(tx.lines_file(300), stored)
+        fts.index_lines(db, 300, stored["lines"])
+        ep = client.get("/api/search", params={"q": "pick it up "}).json()["items"][0]
+        assert ep["count"] == 5 and [h["line"] for h in ep["hits"]] == [0, 1, 2]
+        every = client.get("/api/search", params={"q": "pick it up ", "item": 300}).json()["items"][0]["hits"]
+        assert [h["line"] for h in every] == [0, 1, 2, 3, 4]
+        tx._write(tx.lines_file(300), saved)
+        fts.index_lines(db, 300, saved["lines"])
         # What's typed is never read as a command
         for odd in ('"', "NOT", "-town", "a*b(", "(("):
             assert client.get("/api/search", params={"q": odd}).status_code == 200
