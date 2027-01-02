@@ -286,9 +286,10 @@ def test_post_with_attachment_and_comments(client):
     assert page["items"][0]["id"] == first["id"] and page["page"] == next(
         k + 1 for k, c in enumerate(client.get(f"/api/posts/{reply['post']['id']}/comments",
                                                params={"page_size": 100}).json()["items"]) if c["id"] == first["id"])
+    # "I love rules so much" has the words as typed, so it comes before "Love these rules!" (0.27.1)
     r = client.get("/api/search", params={"q": "love rules", "in": "comments"}).json()
-    assert r["items"][0]["comment"]["id"] == first["id"] and r["items"][0]["reply_to"] is None
-    assert r["items"][0]["thread"] == first["id"]
+    assert [c["comment"]["id"] for c in r["items"][:2]] == ["299:503", first["id"]]
+    assert r["items"][1]["reply_to"] is None and r["items"][1]["thread"] == first["id"]
 
 
 def test_comment_member_ids():
@@ -1800,6 +1801,7 @@ def test_transcripts_are_read_timed_and_served(app, client, monkeypatch, tmp_pat
         web.post("/login", data={"password": "test-password"})
         html = web.get("/search", params={"q": "wrong town"}).text
         assert "<mark>wrong</mark>" in html and "<mark>town</mark>" in html and "/items/300?t=" in html
+        assert web.get("/search", params={"q": "wrong town", "item": 300}).status_code == 200
         # Another show, or a locked one, leaves it out
         assert client.get("/api/search", params={"q": "town", "show": "not-a-show"}).json()["total"]["transcripts"] == 0
         # Without a transcript: 404

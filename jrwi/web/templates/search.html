@@ -25,14 +25,18 @@
     {% for e in res['items'] %}
     <div class="hitcard">
       <a class="hithead" href="/items/{{ e.item.id }}">{% if e.item.thumbnail %}<img src="{{ e.item.thumbnail }}" alt="">{% endif %}
-        <span><b>{{ e.item.title }}</b><br><span class="muted small">{{ e.count }} line{{ '' if e.count == 1 else 's' }} found</span></span></a>
+        <span><b>{{ e.item.title }}</b><br><span class="muted small">{{ e.count }} line{{ '' if e.count == 1 else 's' }} found{% if e.count > e.hits | length %}, the best {{ e.hits | length }} shown{% endif %}</span></span></a>
       {% for h in e.hits %}
       <a class="hitline" href="/items/{{ e.item.id }}{% if h.start is not none %}?t={{ h.start }}{% endif %}#transcript">
         <span class="when">{% if h.start is not none %}{{ '%d:%02d:%02d' % ((h.start // 3600), (h.start % 3600 // 60), (h.start % 60)) }}{% else %}untimed{% endif %}</span>
         <span>{% if h.speaker %}<b>{{ h.speaker }}</b> {% endif %}{{ marked(h.text, h.marks) }}</span></a>
       {% endfor %}
+      {% if e.count > e.hits | length %}
+      <a class="linkish showall" href="/search?in=transcripts&q={{ q | urlencode }}&item={{ e.item.id }}">Show all {{ e.count }} lines in this episode</a>
+      {% endif %}
     </div>
     {% else %}<p class="empty">Nothing said in a transcript has these words.</p>{% endfor %}
+    {% if item %}<p><a class="linkish" href="/search?in=transcripts&q={{ q | urlencode }}">Back to every episode</a></p>{% endif %}
   {% else %}
     {% for c in res['items'] %}
     <a class="hitcard hitcomment" href="/items/{{ c.post.id }}#c-{{ c.comment.id | replace(':', '-') }}">

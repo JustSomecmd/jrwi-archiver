@@ -947,8 +947,8 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
         episodes: dict[int, dict] = {}
         for r in lines:
             if r["item_id"] in items_ok:
-                e = episodes.setdefault(r["item_id"], {"rank": r["rank"], "rows": []})
-                e["rank"] = min(e["rank"], r["rank"])
+                e = episodes.setdefault(r["item_id"], {"rank": (r["tier"], r["rank"]), "rows": []})
+                e["rank"] = min(e["rank"], (r["tier"], r["rank"]))
                 e["rows"].append(r)
         crows, near_c = search.comment_rows(db, terms)
         crows = [r for r in crows if r["post_id"] in posts_ok]
@@ -966,7 +966,7 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
                 if not row:
                     continue
                 said = transcript_lines(k) or {"lines": []}
-                rows = sorted(episodes[k]["rows"], key=lambda r: r["rank"])
+                rows = sorted(episodes[k]["rows"], key=lambda r: (r["tier"], r["rank"]))
                 if item is None:
                     rows = rows[:3]
                 hits = []
@@ -995,7 +995,7 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
                 for c in db.q("SELECT id, date FROM comments WHERE id IN (%s)" % ",".join("?" * len(chunk)), chunk):
                     by_id[c["id"]] = c["date"] or ""
         if order == "best":
-            crows.sort(key=lambda r: r["rank"])
+            crows.sort(key=lambda r: (r["tier"], r["rank"]))
         else:
             crows.sort(key=lambda r: (by_id.get(r["comment_id"]) or "", r["comment_id"]), reverse=order == "newest")
         posts_cache: dict[int, dict] = {}
@@ -1276,17 +1276,21 @@ def create_app(paths: Paths | None = None, start_scheduler: bool = True) -> Fast
         return feed(request, q, page, locked, order, tag)
 
     @app.get("/search", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
-    def search_page(request: Request, q: str = "", in_: str = Query("transcripts", alias="in"), page: int = 1):
+    def search_page(request: Request, q: str = "", in_: str = Query("transcripts", alias="in"), page: int = 1,
+                    item: int | None = None):
         """What's said in the transcripts and written in the comments (0.27.0), as the API gives it."""
         q = (q or "").strip()
         in_ = in_ if in_ in ("transcripts", "comments") else "transcripts"
-        res = run_search(q, in_, None, "best", max(1, page), 20) if q and search.available() else \
+        # item: every line found in one episode, from its card's "Show all" (0.27.1)
+        res = run_search(q, in_, None, "best", max(1, page), 20, item=item if in_ == "transcripts" else None) \
+            if q and search.available() else \
             {"in": in_, "total": {"transcripts": 0, "comments": 0}, "near": False, "page": 1, "items": []}
         for e in res["items"]:   # marks count UTF-16 units; the page slices Python's characters
             for h in e.get("hits") or [e]:
                 h["marks"] = search.char_marks(h["text"], h["marks"])
         total = res["total"][in_]
-        return render(request, "search.html", q=q, res=res, pages=math.ceil(total / 20) or 1, active="search")
+        return render(request, "search.html", q=q, res=res, pages=math.ceil(total / 20) or 1, active="search",
+                      item=item)
 
     @app.get("/shows/{show_id}", response_class=HTMLResponse, dependencies=[Depends(web_auth)])
     def show_page(request: Request, show_id: str, tab: str | None = None, season: int | None = None, page: int = 1,

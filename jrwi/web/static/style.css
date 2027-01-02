@@ -690,3 +690,4 @@ a.hitcard:hover, .hitcard a:hover { text-decoration: none; }
 .hitline .when { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 4.6rem; }
 .hitcomment { display: flex; flex-direction: column; gap: .25rem; }
 .searchpage mark { background: rgba(244, 228, 52, .28); color: inherit; border-radius: 3px; padding: 0 .1em; }
+.hitcard .showall { display: inline-block; margin-top: .45rem; font-size: .9em; }

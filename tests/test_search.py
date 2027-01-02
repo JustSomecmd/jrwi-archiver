@@ -49,3 +49,15 @@ def test_the_index_is_filled_and_searched(tmp_path):
     assert search.comment_rows(db, search.parse("keeper "))[0] == []
     search.drop_lines(db, 7)
     assert search.line_rows(db, search.parse("keeper "))[0] == []
+
+
+def test_the_words_as_typed_come_first(tmp_path):
+    """0.27.1: a line with the words as typed, then one with them close together, before long turns that only
+    have the same words somewhere in them."""
+    db = Db(tmp_path / "t.db")
+    filler = " ".join(f"w{k}" for k in range(60))
+    search.index_lines(db, 1, [{"text": f"You {filler} would"}, {"text": "would you go there"},
+                               {"text": "You never would"}, {"text": "You would not."}])
+    rows, _ = search.line_rows(db, search.parse("you would "))
+    best = sorted(rows, key=lambda r: (r["tier"], r["rank"]))
+    assert [r["line"] for r in best] == [3, 2, 1, 0] and [r["tier"] for r in best] == [0, 1, 1, 2]

@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS line_search_items (item_id INTEGER PRIMARY KEY, lines
 # Raised when what goes into the index changes, so it's built again once
 INDEX_VERSION = 1
 NEAR_ROWS = 20000          # rows looked at when nothing has every word
+CLOSE = 4                  # words between them at most for "close together", ranked after the words as typed
 SNIPPET = 220              # characters of a turn or comment around what matched
 
 _available: bool | None = None
@@ -255,14 +256,41 @@ def _rows(db: "Db", table: str, cols: str, match: str, extra: str = "", args: tu
         return []
 
 
+def as_typed(terms: list[dict]) -> str | None:
+    """Every word typed, as one phrase in the order typed (the last unfinished when it is), for ranking."""
+    words = [w for t in terms for w in t["words"]]
+    if len(words) < 2:
+        return None
+    return '"' + " ".join(w.replace('"', '""') for w in words) + '"' + ("*" if terms[-1]["prefix"] else "")
+
+
+def close_together(terms: list[dict]) -> str | None:
+    if len(terms) < 2:
+        return None
+    return f"NEAR({fts_query(terms)}, {CLOSE})"
+
+
+def _tiered(db: "Db", table: str, key: str, terms: list[dict], rows: list[dict]) -> list[dict]:
+    """Rows with the words as typed first (tier 0), then with them close together (1), then anywhere (2), so the
+    line someone remembers comes before long turns that only have the same common words (0.27.1). Within a tier,
+    bm25 as before."""
+    keys = key.split(", ")
+    tier = {}
+    for t, match in ((1, close_together(terms)), (0, as_typed(terms))):
+        if match:
+            for r in _rows(db, table, key, match):
+                tier[tuple(r[k] for k in keys)] = t
+    return [dict(r, tier=tier.get(tuple(r[k] for k in keys), 2)) for r in rows]
+
+
 def line_rows(db: "Db", terms: list[dict]) -> tuple[list[dict], bool]:
     """Every line with every term, or when there's none (and more than one term), the lines with the most of them,
-    marked near. Each row: item_id, line, rank, found."""
+    marked near. Each row: item_id, line, rank, tier (0 the words as typed, 1 close together, 2 anywhere), found."""
     if not terms:
         return [], False
     rows = _rows(db, "line_search", "item_id, line", fts_query(terms))
     if rows or len(terms) == 1:
-        return [dict(r, found=len(terms)) for r in rows], False
+        return _tiered(db, "line_search", "item_id, line", terms, [dict(r, found=len(terms)) for r in rows]), False
     rows = _rows(db, "line_search", "item_id, line, text", fts_query(terms, any_of=True), limit=NEAR_ROWS)
     return _most(rows, terms, "text"), True
 
@@ -272,7 +300,8 @@ def comment_rows(db: "Db", terms: list[dict]) -> tuple[list[dict], bool]:
         return [], False
     rows = _rows(db, "comment_search", "comment_id, post_id", fts_query(terms))
     if rows or len(terms) == 1:
-        return [dict(r, found=len(terms)) for r in rows], False
+        return _tiered(db, "comment_search", "comment_id, post_id", terms,
+                       [dict(r, found=len(terms)) for r in rows]), False
     rows = _rows(db, "comment_search", "comment_id, post_id, body_text", fts_query(terms, any_of=True),
                  limit=NEAR_ROWS)
     return _most(rows, terms, "body_text"), True
@@ -283,6 +312,6 @@ def _most(rows: list[dict], terms: list[dict], col: str) -> list[dict]:
     for r in rows:
         n = find(r[col] or "", terms)[1]
         if n:
-            counted.append({**{k: v for k, v in r.items() if k != col}, "found": n})
+            counted.append({**{k: v for k, v in r.items() if k != col}, "found": n, "tier": 2})
     best = max((r["found"] for r in counted), default=0)
     return [r for r in counted if r["found"] == best]
